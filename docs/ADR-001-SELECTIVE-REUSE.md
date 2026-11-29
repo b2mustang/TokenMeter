@@ -7,7 +7,7 @@
 
 TokenMeter must support Windows, macOS and Linux, cloud subscription tracking, local inference and hardware/energy analytics, with mobile deferred. Adopt an independent Tauri 2 / Rust / React / TypeScript / SQLite architecture. Keep the domain core separate from Tauri. Do not fork OpenQuota. Selectively adapt its local log parsers, test fixtures or narrowly scoped utilities only after they pass the pre-reuse gate and offer demonstrable value relative to independent implementation. Use upstream designs as references without inheriting its frontend, authentication clients, updater, brand or unrelated providers. Prefer documented, permitted provider interfaces and read-only behavior.
 
-This approval is for the strategy, **not** permission to import any upstream code, approve a specific library, choose TokenMeter's own license, or enable subscription credential reuse. The Claude quota capability remains subject to authorized access; unsupported metrics must be displayed as unavailable.
+This approval is for the strategy, **not** permission to import any upstream code, approve a specific library, choose TokenMeter's own license, or enable subscription credential reuse. Automatic Claude quota is mandatory for MVP release under the approved PRD and remains subject to authorized access; unsupported metrics must be displayed as unavailable.
 
 ## Mandatory gate — before any third-party source is incorporated
 
@@ -20,7 +20,7 @@ This approval is for the strategy, **not** permission to import any upstream cod
 - [ ] Review OS-specific dependencies and portability. No live credentials in the extraction spike; do not adopt upstream OAuth/refresh clients, quota mutation or updater configuration.
 - [ ] Record component-specific pass/fail evidence and owner review before merging imported source into TokenMeter.
 
-A failed gate means implement the affected component independently or defer it. A component can be rejected without blocking independently written code. Until the existing issue dependencies are explicitly revised, TM-003 remains open and downstream issues retain their recorded dependencies. The gate cannot be bypassed by creating a fork, copying snippets, or importing via a package.
+A failed gate means implement the affected component independently or defer it. A component can be rejected without blocking independently written code. Owner decision: the mandatory gate is tracked in [TM-011](https://github.com/b2mustang/TokenMeter/issues/11); TM-003 evaluation can close. TM-011 blocks imported source only, not independently authored development. The gate cannot be bypassed by creating a fork, copying snippets, or importing via a package.
 
 ## Consequences
 
