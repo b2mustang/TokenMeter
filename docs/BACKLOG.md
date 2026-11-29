@@ -1,16 +1,17 @@
-# Sprint 1 — initial issues
+# Initial development backlog — owner-approved baseline
 
-| ID | Priority | Milestone | Title | Dependencies | Acceptance criteria |
+| ID / GitHub issue | Priority | Milestone | Title | Dependencies | Acceptance criteria |
 |---|---|---|---|---|---|
-| TM-001 | P0 | M1 | Initialize private repository | None | Personal owner; private; main branch; planning docs committed |
-| TM-002 | P0 | M1 | Establish requirements and architecture | TM-001 | PRD, scope, interfaces and decisions reviewed |
-| TM-003 | P0 | M1 | Evaluate OpenQuota and licensing | TM-001 | Compare reuse vs clean implementation; document license, notices, policy and security risks |
-| TM-004 | P0 | M1 | Establish cross-platform builds | TM-002, TM-003 | CI compiles and tests a minimal Tauri app on all three OSes |
-| TM-005 | P0 | M1 | Define unified data model | TM-002 | Schema handles nulls, cache semantics, provenance, quota and deduplication; tests pass |
-| TM-006 | P0 | M2 | Validate Claude Code collection | TM-003, TM-005 | Real sanitized log sample and supported quota retrieval; gaps documented |
-| TM-007 | P0 | M2 | Validate Codex collection | TM-003, TM-005 | Real sanitized log sample and supported quota retrieval; gaps documented |
-| TM-008 | P0 | M3 | Validate Ollama collection | TM-005 | Input/output counters match sample API responses; streaming and bypass caveats documented |
-| TM-009 | P0 | M3 | Validate LM Studio collection | TM-005 | Input/output counters match sample API responses; streaming and bypass caveats documented |
-| TM-010 | P1 | M4 | Hardware telemetry proof of concept | TM-002 | Supported sensor sampled, synthetic integration tested, unsupported platforms flagged |
+| [TM-001 #1](https://github.com/b2mustang/TokenMeter/issues/1) | P0 | M1 | Initialize private repository | None | Personal owner; private; main branch; planning docs committed |
+| [TM-002 #2](https://github.com/b2mustang/TokenMeter/issues/2) | P0 | M1 | Establish requirements and architecture | TM-001 | Reviewed, owner decisions recorded and baseline docs updated |
+| [TM-003 #3](https://github.com/b2mustang/TokenMeter/issues/3) | P0 | M1 | Evaluate OpenQuota and licensing | TM-001 | Evaluation and strategy approved; mandatory validation moved to TM-011 |
+| [TM-004 #4](https://github.com/b2mustang/TokenMeter/issues/4) | P0 | M1 | Establish cross-platform builds | TM-002, TM-003 | Independent Tauri app compiles/tests on Windows x64, Linux x64, macOS arm64 |
+| [TM-005 #5](https://github.com/b2mustang/TokenMeter/issues/5) | P0 | M1 | Define unified data model | TM-002 | Nullable counters, semantics, scope, provenance, quota and deduplication; independent rate series |
+| [TM-006 #6](https://github.com/b2mustang/TokenMeter/issues/6) | P0 | M2 | Validate Claude Code and automatic quota | TM-003, TM-005; TM-011 before reused code | Authorized automatic subscription quota is mandatory release gate; reconcile real sanitized logs and quota; failure blocks release |
+| [TM-007 #7](https://github.com/b2mustang/TokenMeter/issues/7) | P0 | M2 | Validate Codex collection | TM-003, TM-005; TM-011 before reused code | Real sanitized logs and supported quota retrieval; gaps documented |
+| [TM-008 #8](https://github.com/b2mustang/TokenMeter/issues/8) | P0 | M3 | Validate Ollama collection | TM-005 | Opt-in loopback gateway and supported logs/APIs; streaming/bypass/privacy tested |
+| [TM-009 #9](https://github.com/b2mustang/TokenMeter/issues/9) | P0 | M3 | Validate LM Studio collection | TM-005 | Opt-in loopback gateway and supported logs/APIs; streaming/bypass/privacy tested |
+| [TM-010 #10](https://github.com/b2mustang/TokenMeter/issues/10) | P1 | M4 | Hardware telemetry proof of concept | TM-002 | Scoped supported sensor and synthetic energy integration; gaps flagged; independent local/cloud rate validation |
+| [TM-011 #11](https://github.com/b2mustang/TokenMeter/issues/11) | P0 | M1 | Mandatory pre-reuse component validation | TM-003 | ADR-001 evidence and owner review before each source import; reject or implement independently if gate fails |
 
-Issue IDs are project identifiers, not assigned GitHub issue numbers. Milestones and issues have not been created remotely.
+Dependencies are issue-body references and conditional gates, not native GitHub blocking relationships. TM-011 is not a blanket blocker for independent development. Milestone identifiers are planning labels; native milestones have not been created. The backlog covers initial work, not every task needed for the complete MVP. See [PRD](PRD.md) for release acceptance and [roadmap](../ROADMAP.md) for later milestones.
