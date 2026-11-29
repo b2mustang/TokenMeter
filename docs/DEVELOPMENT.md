@@ -1,0 +1,75 @@
+# Developing TokenMeter
+
+The TM-004 desktop window reads application identity, development version, native Rust target and provider configuration status from a single Tauri command, `get_app_status`. Its data comes from `crates/tokenmeter-core`. The core can be built and tested independently of Tauri, a display server and a WebView. The foundation starts with all providers unconfigured.
+
+## Set up a native development machine
+
+Install Git, the native Node.js version in `.node-version` (with npm), and rustup for your host. Run commands from the repository root. Rustup reads `rust-toolchain.toml` there and installs the pinned compiler, rustfmt and Clippy. Dependency resolution is recorded in `Cargo.lock` and `package-lock.json`. Keep local credentials, session logs and signing material outside the checkout.
+
+| Target | Native build prerequisites | Internal package |
+| --- | --- | --- |
+| Windows x64 | Install Visual Studio Build Tools with **Desktop development with C++**, MSVC x64 and a Windows SDK. Use the MSVC Rust host and install the Edge WebView2 Evergreen Runtime. The first bundle build needs access to the NSIS tools used by the Tauri bundler. | NSIS `.exe` |
+| Ubuntu 22.04 x64 | Install the packages below. Development needs GTK 3, WebKitGTK 4.1 and a desktop session for the window. Install the DEB through apt so the system resolves its runtime dependencies. | Debian `.deb` |
+| macOS Apple Silicon | Install Xcode Command Line Tools (`xcode-select --install`) or Xcode with its macOS SDK. Use native arm64 Node and Rust. Check `uname -m` and `xcrun --show-sdk-version`. | `.dmg` containing a native `.app` |
+
+```sh
+sudo apt-get update
+sudo apt-get install -y build-essential pkg-config curl wget file libwebkit2gtk-4.1-dev \
+  libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+```
+
+The Linux main window works independently of tray support. Launch it from the desktop menu or the installed executable on desktops without an indicator host. Closing the window exits this foundation. Tray controls and background collection belong to a later work package. The CI runner image identifies a build environment. Minimum supported end-user OS and runtime versions require installation testing. The macOS bundle declares an 11.0 deployment target.
+
+See the framework's [native prerequisites](https://v2.tauri.app/start/prerequisites/) and platform guides for [NSIS](https://v2.tauri.app/distribute/windows-installer/), [DEB](https://v2.tauri.app/distribute/debian/) and [DMG](https://v2.tauri.app/distribute/dmg/).
+
+## Run the app
+
+```sh
+npm ci
+npm run tauri -- dev
+```
+
+Vite listens on `127.0.0.1:1420` for the native development window. If startup reports a port conflict, stop the conflicting local dev server and retry with the configured port. If PowerShell blocks its npm script shim, invoke `npm.cmd` with the same arguments. Running `npm run dev` in a standalone browser shows the desktop connection as unavailable. In the native window the build target comes from Cargo at compile time. Provider status should read **Not configured**.
+
+## Run the checks
+
+```sh
+npm ci
+npm run typecheck
+npm run lint
+npm test
+npm run build
+cargo fmt --all -- --check
+cargo test --locked -p tokenmeter-core
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+```
+
+The frontend build creates `dist/`, which the production Tauri context embeds. If context generation reports a missing frontend distribution, run `npm run build` first. The headless core test command works without a frontend build. Use synthetic fixtures for any new tests.
+
+## Build and check a package
+
+Run the command for the current native host.
+
+```sh
+# Windows x64
+npm run tauri -- build --target x86_64-pc-windows-msvc --bundles nsis
+# Linux x64
+npm run tauri -- build --target x86_64-unknown-linux-gnu --bundles deb
+# macOS arm64
+npm run tauri -- build --target aarch64-apple-darwin --bundles dmg
+```
+
+By default Cargo places bundles under `target/<rust-target>/release/bundle/`. The development version identifies the application in the status window. The packager uses numeric version `0.1.0` for platform compatibility. Treat these artifacts as internal development builds. Public distribution, signing and macOS notarization require owner review.
+
+CI runs frontend and Rust checks before packaging on `windows-2025`, `ubuntu-22.04` and `macos-15`. The jobs check native architecture, inspect each package and record the bundle size and SHA-256. Download the matching artifact from the private workflow run. Compare the checksum against the **extracted installer file** using `Get-FileHash -Algorithm SHA256` on Windows, `sha256sum` on Linux or `shasum -a 256` on macOS. The Actions archive digest covers the outer download.
+
+For an installation smoke test, record the run, package hash, OS build, native architecture and WebView version. Install the package in a test account, launch it, read the version/target and provider status, use the window with the keyboard, close it, relaunch and uninstall. Check the Linux window in a session without a tray. Follow local OS policy for internal unsigned packages. If policy blocks installation, record that result and leave OS security settings enabled. Report native package evidence and manual runtime results separately in the PR. See [T13 and the other release gates](TEST_PLAN.md).
+
+## Source and permission boundaries
+
+The status command has no inputs. It returns only `appName`, `version`, `buildTarget` and `providerStatus` to the local main window. The production page uses bundled assets, a restrictive CSP and a capability scoped to that window. Development uses a separate CSP for the loopback server. Provider authentication, data storage, collectors and telemetry have no entry points in this package.
+
+The packager includes `THIRD-PARTY-NOTICES.txt` and the Rust toolchain's compressed `COPYRIGHT-library.html` (`RUST-STD-NOTICES.html.gz`). When changing a lockfile, review the native dependency graph for all three targets, the frontend runtime packages and any installer components. The initial inventory used cargo-about 0.9.3 with the production `custom-protocol` feature and development dependencies excluded. Retain exact license and notice text from the locked archives or their recorded upstream revisions. Refresh the standard-library notice from the pinned Rust toolchain when updating Rust. Run `npm audit` and `cargo audit` against the updated locks and record the advisory database revision and outstanding findings in the PR.
+
+TokenMeter's own license decision remains with the owner. Consult [ADR-001](ADR-001-SELECTIVE-REUSE.md) and [TM-011](https://github.com/b2mustang/TokenMeter/issues/11) before proposing any upstream application source or assets.
