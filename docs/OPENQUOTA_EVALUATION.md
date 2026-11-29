@@ -106,7 +106,7 @@ Before incorporation:
 
 ## Acceptance status
 
-The alternatives, root license obligations, policy/security risks and recommended direction are documented. The owner approved the strategy in [ADR-001](ADR-001-SELECTIVE-REUSE.md). TM-003 remains open for the mandatory pre-reuse validation gate; this report and strategy approval are not permission to copy code. No application source, repository visibility, or project license was modified.
+The alternatives, root license obligations, policy/security risks and recommended direction are documented. The owner approved the strategy in [ADR-001](ADR-001-SELECTIVE-REUSE.md). The owner subsequently authorized closure of TM-003 evaluation and transfer of the mandatory gate to [TM-011](https://github.com/b2mustang/TokenMeter/issues/11); this report and strategy approval are not permission to copy code. No application source, repository visibility, or project license was modified.
 
 ## References
 
@@ -117,3 +117,7 @@ The alternatives, root license obligations, policy/security risks and recommende
 - [Anthropic legal and compliance](https://code.claude.com/docs/en/legal-and-compliance), [consumer terms](https://www.anthropic.com/legal/consumer-terms)
 - [OpenAI Codex App Server](https://learn.chatgpt.com/docs/app-server)
 - TokenMeter [PRD](PRD.md), [Architecture](ARCHITECTURE.md), [Backlog](BACKLOG.md), [TM-003](https://github.com/b2mustang/TokenMeter/issues/3)
+
+## Owner decision update — 2026-11-28
+
+The conditional quota recommendation is superseded by the approved PRD: automatic Claude subscription quota via an authorized interface is mandatory before MVP release. Manual entry or log-only coverage cannot pass that gate. TM-011 now owns pre-reuse validation; the evaluation itself is complete. No code has been imported.
