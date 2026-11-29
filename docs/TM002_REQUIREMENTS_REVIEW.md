@@ -1,6 +1,6 @@
 # TM-002 — Requirements and architecture review
 
-**Status:** Initial engineering review complete; owner decisions and baseline changes pending.  
+**Status:** Owner decisions approved and incorporated into baseline. Historical review proposals below are superseded where inconsistent by the approved decision record.  
 **Inputs:** PRD.md, ARCHITECTURE.md, ENERGY_METHODOLOGY.md, TEST_PLAN.md, BACKLOG.md, ROADMAP.md, OPENQUOTA_EVALUATION.md and accepted ADR-001-SELECTIVE-REUSE.md.  
 **Scope:** Documentation only. No implementation, provider authentication, live device tests or dependency scans performed.
 
@@ -79,7 +79,7 @@ PowerSample: scope/device, sampled_at_utc, interval, watts or counter, unit, met
 - Verify local telemetry integration: 100 W x 1 h = 0.1 kWh; missing intervals, rollover and overlapping scopes; no exact per-task attribution if shared workload. Test effective-dated local/cloud rates and range arithmetic.
 - Pre-reuse gate: ADR-001 evidence required per component before integrating source; compare with independently authored implementation. No real credentials during extraction. No code imported here.
 
-## 6. Owner review requested (P0)
+## 6. Historical owner review requested (P0)
 
 1. Approve a conditional Claude quota requirement (local log history and clearly labeled manual snapshot acceptable until authorized automatic access exists).
 2. Confirm initial OS targets: Windows x64, Linux x64, macOS arm64; treat other architectures as later validation, not falsely supported.
@@ -98,3 +98,14 @@ P1 proposals (refresh cadence, retention, project aliases, notifications, signin
 - After owner review, update PRD/ARCHITECTURE/TEST_PLAN and issue acceptance criteria as appropriate, then close TM-002. No implementation should begin under this review alone.
 
 No code, provider credentials, repository visibility, or license modified.
+
+## 8. Final owner decisions — accepted 2026-11-28 (US Central)
+
+1. Automatic Claude subscription quota tracking is mandatory before MVP release, through an authorized read-only method; manual entry does not satisfy the gate. If no authorized path is available, release remains blocked.
+2. Initial targets: Windows x64, Linux x64, macOS Apple Silicon.
+3. Opt-in localhost gateway and supported logs/APIs for local LLMs.
+4. Separate independently configurable local and cloud electricity rates.
+5. Develop the complete desktop MVP together; internal technical spikes are permitted but no separate prototype release.
+6. Create dedicated mandatory blocking validation issue [TM-011](https://github.com/b2mustang/TokenMeter/issues/11) and close TM-003 evaluation. Independently authored work is not blocked by source reuse validation; any reuse is blocked until its gate passes.
+
+The updated [PRD](PRD.md), [architecture](ARCHITECTURE.md), [test plan](TEST_PLAN.md), [energy methodology](ENERGY_METHODOLOGY.md), [backlog](BACKLOG.md) and [roadmap](../ROADMAP.md) supersede inconsistent earlier proposals. P1 implementation defaults remain unresolved. No implementation or live tests have occurred.
