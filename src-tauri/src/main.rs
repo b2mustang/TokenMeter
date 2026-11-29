@@ -20,6 +20,11 @@ fn allow_navigation(url: &Url, development: bool) -> bool {
     }
 }
 
+// Tauri embeds one Info.plist per macOS binary, including the test executable.
+fn app_context<R: tauri::Runtime>() -> tauri::Context<R> {
+    tauri::generate_context!()
+}
+
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![get_app_status])
@@ -36,7 +41,7 @@ fn main() {
                 .build()?;
             Ok(())
         })
-        .run(tauri::generate_context!())
+        .run(app_context())
         .expect("could not start the TokenMeter desktop window");
 }
 
@@ -70,7 +75,7 @@ mod tests {
     fn status_ipc_is_available_only_to_the_local_main_window() {
         let app = mock_builder()
             .invoke_handler(tauri::generate_handler![get_app_status])
-            .build(tauri::generate_context!())
+            .build(app_context())
             .unwrap();
         let local_origin = if cfg!(windows) {
             "http://tauri.localhost"
