@@ -1,6 +1,6 @@
 # TM-003 — OpenQuota technical and licensing evaluation
 
-**Date:** 2026-11-28 | **Decision status:** Proposed, pending owner review and validation | **Scope:** Static source and documentation review; no application code changed.
+**Date:** 2026-11-28 | **Decision status:** Architecture strategy approved; mandatory component validation pending | **Scope:** Static source and documentation review; no application code changed.
 
 ## Executive decision
 
@@ -106,7 +106,7 @@ Before incorporation:
 
 ## Acceptance status
 
-The alternatives, root license obligations, policy/security risks and recommended direction are documented. TM-003 remains open for owner review and the pre-reuse validation gate; this report is not approval to copy code. No application source, repository visibility, or project license was modified.
+The alternatives, root license obligations, policy/security risks and recommended direction are documented. The owner approved the strategy in [ADR-001](ADR-001-SELECTIVE-REUSE.md). TM-003 remains open for the mandatory pre-reuse validation gate; this report and strategy approval are not permission to copy code. No application source, repository visibility, or project license was modified.
 
 ## References
 
