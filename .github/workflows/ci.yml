@@ -1,0 +1,137 @@
+name: Native foundation
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-foundation-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  native:
+    name: Build and test ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            arch: X64
+            target: x86_64-pc-windows-msvc
+            bundle: nsis
+          - runner: ubuntu-22.04
+            arch: X64
+            target: x86_64-unknown-linux-gnu
+            bundle: deb
+          - runner: macos-15
+            arch: ARM64
+            target: aarch64-apple-darwin
+            bundle: dmg
+    env:
+      TARGET: ${{ matrix.target }}
+      BUNDLE: ${{ matrix.bundle }}
+      EXPECTED_ARCH: ${{ matrix.arch }}
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+
+      - name: Check native toolchains and record runner evidence
+        run: |
+          set -o pipefail
+          test "$RUNNER_ARCH" = "$EXPECTED_ARCH"
+          test "$(node -p 'process.arch.toUpperCase()')" = "$EXPECTED_ARCH"
+          test "$(node -p 'process.versions.node')" = "$(tr -d '\r\n' < .node-version)"
+          rustup show active-toolchain
+          rustup target add "$TARGET"
+          test "$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')" = "$TARGET"
+          mkdir -p internal-artifact
+          {
+            echo "Commit $GITHUB_SHA"
+            echo "Run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID (attempt $GITHUB_RUN_ATTEMPT)"
+            echo "Runner $RUNNER_OS $RUNNER_ARCH, image $ImageOS $ImageVersion"
+            echo "Node $(node --version) $(node -p process.arch), npm $(npm --version)"
+            rustc -vV
+            rustup target list --installed
+          } | tee internal-artifact/build-evidence.txt
+
+      - name: Install Linux build prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config curl wget file libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+          { cc --version; pkg-config --modversion gtk+-3.0 webkit2gtk-4.1; } | tee -a internal-artifact/build-evidence.txt
+
+      - name: Record Apple SDK and compiler
+        if: runner.os == 'macOS'
+        run: |
+          { sw_vers; xcodebuild -version; xcrun --show-sdk-version; clang --version; } | tee -a internal-artifact/build-evidence.txt
+
+      - name: Record Windows build tools
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $msvc = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationVersion
+          if (-not $msvc) { throw 'Visual Studio with the x64 MSVC toolset is required' }
+          "Visual Studio $msvc, Windows $([System.Environment]::OSVersion.Version)" | Tee-Object -Append internal-artifact/build-evidence.txt
+
+      - name: Cache downloaded Cargo crates
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: cargo-registry-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+
+      - name: Check and test frontend
+        run: |
+          npm ci
+          npm run typecheck
+          npm run lint
+          npm test
+          npm run build
+
+      - name: Check and test Rust
+        run: |
+          cargo fmt --all -- --check
+          cargo test --locked --target "$TARGET" -p tokenmeter-core
+          cargo clippy --workspace --all-targets --locked --target "$TARGET" -- -D warnings
+          cargo test --workspace --locked --target "$TARGET"
+
+      - name: Build internal native package
+        run: npm run tauri -- build --target "$TARGET" --bundles "$BUNDLE" -- --locked
+
+      - name: Verify packaged application, notices and checksum
+        run: |
+          python .github/scripts/verify_package.py
+          git diff --exit-code HEAD -- Cargo.lock package-lock.json
+
+      - name: Upload internal bundle and evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tokenmeter-internal-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          path: internal-artifact/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

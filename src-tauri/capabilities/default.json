@@ -1,0 +1,6 @@
+{
+  "identifier": "main-status",
+  "description": "The local main window can read the application build and provider status.",
+  "windows": ["main"],
+  "permissions": ["allow-get-app-status"]
+}
