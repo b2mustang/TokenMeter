@@ -1,0 +1,2 @@
+# Schema checksums must be identical on all native targets.
+crates/tokenmeter-core/migrations/*.sql text eol=lf

@@ -68,7 +68,15 @@ For an installation smoke test, record the run, package hash, OS build, native a
 
 ## Source and permission boundaries
 
-The status command has no inputs. It returns only `appName`, `version`, `buildTarget` and `providerStatus` to the local main window. The production page uses bundled assets, a restrictive CSP and a capability scoped to that window. Development uses a separate CSP for the loopback server. Provider authentication, data storage, collectors and telemetry have no entry points in this package.
+The status command has no inputs. It returns only `appName`, `version`, `buildTarget` and `providerStatus` to the local main window. The production page uses bundled assets, a restrictive CSP and a capability scoped to that window. Development uses a separate CSP for the loopback server. The desktop currently exposes only this status command.
+
+### Headless storage
+
+`tokenmeter_core::storage::Store` opens an explicitly supplied local SQLite path or an in-memory database. Schema version 1 uses STRICT tables and foreign keys. File-backed stores use WAL and FULL synchronous writes. On reopen, the store checks the migration checksum. A future schema, a different migration checksum or an unrelated database requires caller intervention.
+
+Register a consented source before recording usage or quota. The caller owns the storage connection and the private 32-byte key used to derive scoped identities. A cursor conflict requires reading the committed checkpoint and collecting the batch again. For history deletion, pause the collector, revoke its collection consent and delete the scoped event range. Granting consent again preserves the committed high-water mark.
+
+The tests exercise synthetic provider mappings and energy arithmetic. Production adapters must validate their source versions, account binding and freshness. Project aliases are opt-in. The product defaults for refresh and retention, operating-system key storage and deletion, and historical rate corrections still require decisions. The desktop opens no database on startup.
 
 The packager includes `THIRD-PARTY-NOTICES.txt` and the Rust toolchain's compressed `COPYRIGHT-library.html` (`RUST-STD-NOTICES.html.gz`). When changing a lockfile, review the native dependency graph for all three targets, the frontend runtime packages and any installer components. The initial inventory used cargo-about 0.9.3 with the production `custom-protocol` feature and development dependencies excluded. Retain exact license and notice text from the locked archives or their recorded upstream revisions. Refresh the standard-library notice from the pinned Rust toolchain when updating Rust. Run `npm audit` and `cargo audit` against the updated locks and record the advisory database revision and outstanding findings in the PR.
 
