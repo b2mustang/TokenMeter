@@ -1055,15 +1055,31 @@ mod tests {
         full.record_end_offset = 20;
         db.ingest(&batch(1, 1, full.clone())).unwrap();
         assert_eq!(integer(&db, "SELECT revision FROM usage_events"), 2);
-        db.conn
-            .execute_batch(
-                "INSERT INTO energy_methods(method_id,kind,method_key,version)
-          VALUES('fixture','user_assumption','synthetic','1');
-          INSERT INTO energy_estimates(energy_id,energy_key,kind,event_id,method_id,scope_key,
-           status,revision,calculated_at_ms) SELECT 'fixture',zeroblob(32),'cloud',event_id,
-           'fixture','synthetic','unavailable',1,30 FROM usage_events;",
-            )
+        use crate::energy::records::{EnergyEstimate, EnergyMethodKind, EnergySource, EnergyValue};
+        let event = db.event_for_observation(id(1), &[8; 32]).unwrap().unwrap();
+        db.register_energy_method(id(91), id(92), 1, EnergyMethodKind::UserAssumption)
             .unwrap();
+        let estimate = EnergyEstimate {
+            id: id(93),
+            identity: [93; 32],
+            method: id(91),
+            source: EnergySource::Cloud {
+                event,
+                scope: id(10),
+            },
+            start_ms: Some(30),
+            end_ms: None,
+            value: EnergyValue::Range {
+                low_uwh: 10,
+                high_uwh: 20,
+            },
+            partial: false,
+            covered_ns: None,
+            requested_ns: None,
+            revision: 1,
+            calculated_at_ms: 30,
+        };
+        db.store_energy_estimate(&estimate).unwrap();
         full.record_end_offset = 30;
         full.reported.input = Some(200);
         db.ingest(&batch(1, 2, full)).unwrap();
@@ -1078,6 +1094,21 @@ mod tests {
         );
         assert_eq!(integer(&db, "SELECT revision FROM usage_events"), 3);
         assert_eq!(integer(&db, "SELECT COUNT(*) FROM energy_estimates"), 0);
+        assert_eq!(
+            db.store_energy_estimate(&estimate),
+            Err(StoreError::Conflict)
+        );
+        let revised = db.event_for_observation(id(1), &[8; 32]).unwrap().unwrap();
+        assert_eq!(
+            db.store_energy_estimate(&EnergyEstimate {
+                source: EnergySource::Cloud {
+                    event: revised,
+                    scope: id(10)
+                },
+                ..estimate
+            }),
+            Err(StoreError::Conflict)
+        );
     }
 
     #[test]

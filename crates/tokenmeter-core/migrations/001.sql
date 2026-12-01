@@ -334,6 +334,7 @@ BEGIN SELECT RAISE(ABORT, 'quota_scope'); END;
 
 CREATE TABLE sensors (
     sensor_id TEXT PRIMARY KEY,
+    source_id TEXT NOT NULL REFERENCES collection_sources,
     host_id TEXT NOT NULL REFERENCES hosts,
     kind TEXT NOT NULL CHECK (kind IN ('gpu', 'cpu', 'system_wall', 'other')),
     scope_key TEXT NOT NULL,
@@ -346,6 +347,15 @@ CREATE TABLE sensors (
     UNIQUE (host_id, scope_key, method_key),
     UNIQUE (sensor_id, host_id, scope_key)
 ) STRICT;
+
+CREATE TRIGGER sensor_registration BEFORE INSERT ON sensors WHEN NOT EXISTS (
+    SELECT 1 FROM collection_sources WHERE source_id = NEW.source_id AND host_id = NEW.host_id
+        AND coverage_kind = 'telemetry' AND enabled = 1 AND consented_at_ms IS NOT NULL
+)
+BEGIN SELECT RAISE(ABORT, 'sensor_source'); END;
+CREATE TRIGGER sensor_identity BEFORE UPDATE OF source_id, host_id, scope_key ON sensors
+WHEN (NEW.source_id, NEW.host_id, NEW.scope_key) IS NOT (OLD.source_id, OLD.host_id, OLD.scope_key)
+BEGIN SELECT RAISE(ABORT, 'sensor_source'); END;
 
 CREATE TABLE power_samples (
     sample_id TEXT PRIMARY KEY,
@@ -363,6 +373,11 @@ CREATE TABLE power_samples (
     UNIQUE (sensor_id, sample_key)
 ) STRICT;
 CREATE INDEX idx_power_sensor_time ON power_samples(sensor_id, sampled_at_ms);
+CREATE TRIGGER sample_consent BEFORE INSERT ON power_samples WHEN NOT EXISTS (
+    SELECT 1 FROM sensors s JOIN collection_sources c USING (source_id)
+    WHERE s.sensor_id = NEW.sensor_id AND c.enabled = 1 AND c.consented_at_ms IS NOT NULL
+)
+BEGIN SELECT RAISE(ABORT, 'sensor_consent'); END;
 
 CREATE TABLE energy_methods (
     method_id TEXT PRIMARY KEY,
@@ -408,7 +423,11 @@ CREATE INDEX idx_energy_sensor_time ON energy_estimates(sensor_id, start_at_ms);
 CREATE TRIGGER energy_source BEFORE INSERT ON energy_estimates WHEN
     ((SELECT kind FROM energy_methods WHERE method_id = NEW.method_id) IN ('local_integrated', 'local_counter'))
         <> (NEW.kind = 'local') OR
-    (NEW.host_id IS NOT NULL AND NEW.host_id <> (SELECT host_id FROM usage_events WHERE event_id = NEW.event_id))
+    (NEW.host_id IS NOT NULL AND NEW.host_id <> (SELECT host_id FROM usage_events WHERE event_id = NEW.event_id)) OR
+    (NEW.kind = 'cloud' AND NOT EXISTS (
+        SELECT 1 FROM usage_events e JOIN account_scopes a USING (scope_id) JOIN providers p USING (provider_id)
+        WHERE e.event_id = NEW.event_id AND e.scope_id = NEW.scope_key AND p.kind = 'cloud'
+    ))
 BEGIN SELECT RAISE(ABORT, 'energy_source'); END;
 CREATE TRIGGER energy_identity BEFORE UPDATE OF kind, host_id, sensor_id, event_id, method_id, scope_key ON energy_estimates
 WHEN (NEW.kind, NEW.host_id, NEW.sensor_id, NEW.event_id, NEW.method_id, NEW.scope_key)

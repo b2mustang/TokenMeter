@@ -107,6 +107,7 @@ fn database() -> Connection {
             ('other','isolated','host','log','1','request_events',1,0,0),
             ('remote_host','scope','other_host','log','1','request_events',1,0,0),
             ('summary','scope','host','supported_api','1','account_summary',1,0,0),
+            ('telemetry','scope','host','supported_api','1','telemetry',1,0,0),
             ('quota','scope','host','statusline','1','quota',1,0,0);
          INSERT INTO models(model_id,provider_id,model_key) VALUES ('foreign_model','codex','synthetic');
          INSERT INTO usage_events(event_id,scope_id,host_id,observed_at_ms,event_kind,outcome,
@@ -242,8 +243,8 @@ fn quota_windows_allow_independent_observations_and_distinct_receipt_time() {
 fn rate_series_and_energy_provenance_survive_event_history_deletion() {
     let db = database();
     db.execute_batch(
-        "INSERT INTO sensors(sensor_id,host_id,kind,scope_key,coverage_group,method_key,source_version,created_at_ms)
-            VALUES ('wall','host','system_wall','wall','system','synthetic','1',0);
+        "INSERT INTO sensors(sensor_id,source_id,host_id,kind,scope_key,coverage_group,method_key,source_version,created_at_ms)
+            VALUES ('wall','telemetry','host','system_wall','wall','system','synthetic','1',0);
          INSERT INTO energy_methods(method_id,kind,method_key,version) VALUES
             ('wall_method','local_integrated','fixture_wall','1'),('model','user_assumption','fixture_cloud','1');
          INSERT INTO energy_estimates(energy_id,energy_key,kind,host_id,sensor_id,method_id,scope_key,start_at_ms,
@@ -252,7 +253,7 @@ fn rate_series_and_energy_provenance_survive_event_history_deletion() {
          INSERT INTO energy_estimates(energy_id,energy_key,kind,event_id,method_id,scope_key,
             low_uwh,high_uwh,status,revision,calculated_at_ms)
             VALUES ('cloud',x'0101010101010101010101010101010101010101010101010101010101010101',
-              'cloud','event','model','model',500000000,1500000000,'available',1,100);
+              'cloud','event','model','scope',500000000,1500000000,'available',1,100);
          INSERT INTO electricity_rates VALUES
             ('local1','local_bill',0,'USD',150000,'user_bill','included',NULL,0),
             ('cloud1','cloud_assumption',0,'EUR',80000,'user_assumption','unknown',NULL,0),

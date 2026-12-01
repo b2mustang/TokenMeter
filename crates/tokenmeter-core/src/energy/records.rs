@@ -2,6 +2,7 @@
 //! results and versioned method identities come from an explicitly chosen source.
 use super::{PowerSample, Quality, RateSeries, SensorDescriptor, SensorKind, price_in_connection};
 use crate::storage::{Store, StoreError};
+use crate::usage_store::EventRevision;
 use iso_currency::Currency;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, named_params, params};
 use uuid::Uuid;
@@ -32,7 +33,7 @@ pub enum EnergySource {
         scope: Uuid,
     },
     Cloud {
-        event: Uuid,
+        event: EventRevision,
         scope: Uuid,
     },
 }
@@ -95,6 +96,7 @@ impl Store {
     /// identifies possible overlap with other sensors.
     pub fn register_sensor(
         &mut self,
+        source: Uuid,
         sensor: &SensorDescriptor,
         scope: Uuid,
         method: Uuid,
@@ -110,11 +112,11 @@ impl Store {
             SensorKind::SystemWall => "system_wall",
             SensorKind::Other => "other",
         };
-        changed(self.conn.execute("INSERT INTO sensors(sensor_id,host_id,kind,scope_key,coverage_group,method_key,source_version,counter_modulus_uwh,created_at_ms)
-              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9) ON CONFLICT(sensor_id) DO UPDATE SET sensor_id=excluded.sensor_id
-              WHERE (host_id,kind,scope_key,coverage_group,method_key,source_version,counter_modulus_uwh)
-                 IS (excluded.host_id,excluded.kind,excluded.scope_key,excluded.coverage_group,excluded.method_key,excluded.source_version,excluded.counter_modulus_uwh)",
-            params![sensor.id.to_string(),sensor.host.to_string(),kind,scope.to_string(),sensor.coverage_group.to_string(),method.to_string(),source_version.to_string(),sensor.counter_modulus_uwh,at_ms])?)
+        changed(self.conn.execute("INSERT INTO sensors(sensor_id,host_id,kind,scope_key,coverage_group,method_key,source_version,counter_modulus_uwh,created_at_ms,source_id)
+              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) ON CONFLICT(sensor_id) DO UPDATE SET sensor_id=excluded.sensor_id
+              WHERE (source_id,host_id,kind,scope_key,coverage_group,method_key,source_version,counter_modulus_uwh)
+                 IS (excluded.source_id,excluded.host_id,excluded.kind,excluded.scope_key,excluded.coverage_group,excluded.method_key,excluded.source_version,excluded.counter_modulus_uwh)",
+            params![sensor.id.to_string(),sensor.host.to_string(),kind,scope.to_string(),sensor.coverage_group.to_string(),method.to_string(),source_version.to_string(),sensor.counter_modulus_uwh,at_ms,source.to_string()])?)
     }
 
     pub fn store_power_sample(
@@ -165,7 +167,7 @@ impl Store {
         {
             return Err(StoreError::Invalid);
         }
-        let (kind, host, sensor, event, scope) = match e.source {
+        let (kind, host, sensor, event, event_revision, scope) = match e.source {
             EnergySource::Local {
                 host,
                 sensor,
@@ -175,11 +177,17 @@ impl Store {
                 Some(host.to_string()),
                 Some(sensor.to_string()),
                 None,
+                None,
                 scope,
             ),
-            EnergySource::Cloud { event, scope } => {
-                ("cloud", None, None, Some(event.to_string()), scope)
-            }
+            EnergySource::Cloud { event, scope } => (
+                "cloud",
+                None,
+                None,
+                Some(event.id.to_string()),
+                Some(event.revision),
+                scope,
+            ),
         };
         let (measured, low, high) = match e.value {
             EnergyValue::Measured(v) => (Some(v), None, None),
@@ -198,7 +206,8 @@ impl Store {
                 measured_uwh,low_uwh,high_uwh,covered_duration_ns,requested_duration_ns,status,revision,calculated_at_ms)
              SELECT :id,:key,:kind,:host,:sensor,:event,:method,:scope,:start,:end,:measured,:low,:high,:covered,:requested,:status,:revision,:at
              WHERE (:revision=1 OR EXISTS(SELECT 1 FROM energy_estimates WHERE energy_id=:id))
-               AND (:event IS NULL OR EXISTS(SELECT 1 FROM usage_events WHERE event_id=:event AND scope_id=:scope))
+               AND (:event IS NULL OR EXISTS(SELECT 1 FROM usage_events WHERE event_id=:event AND scope_id=:scope AND revision=:event_revision
+                    AND (:status='unavailable' OR (quality<>'conflict' AND unresolved_overlap=0))))
              ON CONFLICT(energy_id) DO UPDATE SET start_at_ms=excluded.start_at_ms,end_at_ms=excluded.end_at_ms,measured_uwh=excluded.measured_uwh,
                 low_uwh=excluded.low_uwh,high_uwh=excluded.high_uwh,covered_duration_ns=excluded.covered_duration_ns,requested_duration_ns=excluded.requested_duration_ns,
                 status=excluded.status,revision=excluded.revision,calculated_at_ms=excluded.calculated_at_ms
@@ -209,7 +218,7 @@ impl Store {
                  (excluded.revision,excluded.start_at_ms,excluded.end_at_ms,excluded.measured_uwh,excluded.low_uwh,excluded.high_uwh,
                   excluded.covered_duration_ns,excluded.requested_duration_ns,excluded.status,excluded.calculated_at_ms))",
             named_params!{":id":e.id.to_string(),":key":e.identity,":kind":kind,":host":host,":sensor":sensor,":event":event,":method":e.method.to_string(),
-                ":scope":scope.to_string(),":start":e.start_ms,":end":e.end_ms,":measured":measured,":low":low,":high":high,
+                ":event_revision":event_revision,":scope":scope.to_string(),":start":e.start_ms,":end":e.end_ms,":measured":measured,":low":low,":high":high,
                 ":covered":e.covered_ns,":requested":e.requested_ns,":status":status,":revision":e.revision,":at":e.calculated_at_ms})?)
     }
 

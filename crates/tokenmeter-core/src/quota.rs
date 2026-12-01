@@ -153,15 +153,34 @@ impl QuotaView {
 }
 impl Store {
     pub fn store_quota(&mut self, s: &QuotaSnapshot) -> Result<(), StoreError> {
+        self.store_quotas(std::slice::from_ref(s))
+    }
+
+    /// Commit every window in a collector batch in one transaction.
+    pub fn store_quotas(&mut self, snapshots: &[QuotaSnapshot]) -> Result<(), StoreError> {
+        if snapshots.len() > 1024 {
+            return Err(StoreError::Invalid);
+        }
+        if snapshots.is_empty() {
+            return Ok(());
+        }
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for snapshot in snapshots {
+            Self::write_quota(&tx, snapshot)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn write_quota(tx: &rusqlite::Transaction<'_>, s: &QuotaSnapshot) -> Result<(), StoreError> {
         let q = &s.query;
         if s.provider_measured_at_ms
             .is_some_and(|t| t > s.received_at_ms)
         {
             return Err(StoreError::Invalid);
         }
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let source = q.source.to_string();
         let scope = q.scope.to_string();
         let model = q.model.map(|id| id.to_string());
@@ -248,7 +267,6 @@ impl Store {
                         params![s.received_at_ms, id],
                     )?;
                 }
-                tx.commit()?;
                 return Ok(());
             }
             if s.received_at_ms < received
@@ -263,7 +281,6 @@ impl Store {
         tx.execute("INSERT INTO quota_snapshots(snapshot_id,source_id,scope_id,metric_key,window_key,model_id,dimension_key,window_duration_ms,unit,scale,total_value,used_value,remaining_value,window_start_ms,reset_at_ms,observed_at_ms,fresh_until_ms,collection_mode,status,source_snapshot_digest,received_at_ms,last_distinct_at_ms,provider_measured_at_ms,account_attribution,unit_label)
             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?16,?23,?21,?22,?24)",
             params![Uuid::new_v4().to_string(),source,scope,q.metric.0,q.window.0,model,dimension,s.duration_ms,s.unit.key(),s.scale,s.total,s.used,s.remaining,s.window_start_ms,s.reset_at_ms,s.received_at_ms,expiry,mode,s.availability.key(),s.identity,s.provider_measured_at_ms,s.attribution.key(),distinct,s.unit.label()])?;
-        tx.commit()?;
         Ok(())
     }
     pub fn latest_quota(

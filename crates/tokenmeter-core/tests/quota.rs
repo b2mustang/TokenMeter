@@ -258,6 +258,52 @@ fn windows_and_scopes_are_independent_and_unknown_reset_is_preserved() {
 }
 
 #[test]
+fn window_batch_rolls_back_on_later_invalid_row_and_retries_atomically() {
+    let mut store = Store::in_memory().unwrap();
+    let registration = source(
+        &mut store,
+        1,
+        11,
+        SourceKind::Statusline,
+        ScopeKind::VerifiedAccount,
+    );
+    let five = percent(&registration, "five_hour");
+    let week = percent(&registration, "seven_day");
+    let invalid = QuotaSnapshot {
+        used: Some(-1),
+        ..week.clone()
+    };
+    assert_eq!(
+        store.store_quotas(&[five.clone(), invalid]),
+        Err(StoreError::Invalid)
+    );
+    assert!(store.latest_quota(&five.query, 15).unwrap().is_none());
+    assert!(store.latest_quota(&week.query, 15).unwrap().is_none());
+    assert_eq!(
+        store.store_quotas(&vec![five.clone(); 1025]),
+        Err(StoreError::Invalid)
+    );
+    assert_eq!(store.store_quotas(&[]), Ok(()));
+    store.store_quotas(&[five.clone(), week.clone()]).unwrap();
+    assert_eq!(latest(&store, &five, 15).used, five.used);
+    assert_eq!(latest(&store, &week, 15).used, week.used);
+    let replay = QuotaSnapshot {
+        received_at_ms: 20,
+        ..five.clone()
+    };
+    let conflicting = QuotaSnapshot {
+        used: Some(0),
+        received_at_ms: 20,
+        ..week
+    };
+    assert_eq!(
+        store.store_quotas(&[replay, conflicting]),
+        Err(StoreError::Conflict)
+    );
+    assert_eq!(latest(&store, &five, 20).received_at_ms, 10);
+}
+
+#[test]
 fn repeat_callbacks_cannot_renew_freshness_or_undo_later_changes() {
     let mut store = Store::in_memory().unwrap();
     let registration = source(

@@ -30,7 +30,9 @@ fn sensor(store: &mut Store) -> SensorDescriptor {
         coverage_group: id(5),
         counter_modulus_uwh: Some(2048),
     };
-    store.register_sensor(&sensor, id(6), id(7), 1, 0).unwrap();
+    store
+        .register_sensor(id(1), &sensor, id(6), id(7), 1, 0)
+        .unwrap();
     sensor
 }
 
@@ -75,8 +77,19 @@ fn rate() -> ElectricityRate {
 fn power_sample_replay_matches_only_the_same_measurement_on_the_same_sensor() {
     let mut store = Store::in_memory().unwrap();
     let sensor = sensor(&mut store);
-    store.register_sensor(&sensor, id(6), id(7), 1, 1).unwrap();
-    assert!(store.register_sensor(&sensor, id(77), id(7), 1, 1).is_err());
+    store
+        .register_sensor(id(1), &sensor, id(6), id(7), 1, 1)
+        .unwrap();
+    assert!(
+        store
+            .register_sensor(id(1), &sensor, id(77), id(7), 1, 1)
+            .is_err()
+    );
+    assert!(
+        store
+            .register_sensor(id(55), &sensor, id(6), id(7), 1, 1)
+            .is_err()
+    );
     let sample = PowerSample {
         sensor: sensor.id,
         epoch: id(8),
@@ -116,6 +129,10 @@ fn power_sample_replay_matches_only_the_same_measurement_on_the_same_sensor() {
         ..sample
     };
     store.store_power_sample([2; 32], &missing, None).unwrap();
+    store.set_source_consent(id(1), id(3), None).unwrap();
+    assert!(store.store_power_sample([3; 32], &missing, None).is_err());
+    store.set_source_consent(id(1), id(3), Some(8)).unwrap();
+    store.store_power_sample([3; 32], &missing, None).unwrap();
 }
 
 #[test]
