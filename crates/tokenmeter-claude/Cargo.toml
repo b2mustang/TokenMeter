@@ -1,0 +1,27 @@
+[package]
+name = "tokenmeter-claude"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+tokenmeter-core = { path = "../tokenmeter-core" }
+getrandom = "=0.4.3"
+rusqlite = { version = "=0.43.0", features = ["bundled"] }
+serde.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+sha2 = "=0.11.3"
+time = { version = "=0.3.55", features = ["parsing"] }
+uuid = { version = "=1.29.3", features = ["v4"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.191"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Threading",
+] }
