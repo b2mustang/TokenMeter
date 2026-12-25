@@ -251,6 +251,25 @@ impl Store {
         Ok(())
     }
 
+    /// Check the persisted binding before a collector opens or reads an input.
+    /// Writers also recheck consent in their transaction.
+    pub fn require_source(&self, source: &SourceRegistration) -> Result<(), StoreError> {
+        let enabled = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM collection_sources s JOIN account_scopes a USING(scope_id)
+             WHERE s.source_id=? AND s.scope_id=? AND s.host_id=? AND s.source_kind=? AND s.coverage_kind=?
+               AND s.adapter_version=? AND a.provider_id=? AND a.kind=? AND s.enabled=1 AND s.consented_at_ms IS NOT NULL)",
+            params![source.id.to_string(), source.scope.to_string(), source.host.to_string(),
+                source.kind.key(), source.coverage.key(), source.adapter_version.to_string(),
+                source.provider.key(), source.scope_kind.key()],
+            |row| row.get::<_, bool>(0),
+        )?;
+        if enabled {
+            Ok(())
+        } else {
+            Err(StoreError::Invalid)
+        }
+    }
+
     /// Pause a source with None, or resume it with a fresh explicit consent
     /// time. Keep its identity and high-water cursors across both operations.
     pub fn set_source_consent(
