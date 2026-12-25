@@ -18,8 +18,15 @@ fn percentage(text: &str) -> Result<StatusReport, StatusError> {
 }
 
 #[test]
-fn accepts_documented_version_bounds_and_skips_all_unrelated_fields() {
-    for patch in [80, 90, 333] {
+fn accepts_documented_versions_flags_unreviewed_and_skips_all_unrelated_fields() {
+    for (patch, reviewed) in [
+        (80, true),
+        (90, true),
+        (333, true),
+        (334, false),
+        (339, false),
+        (65535, false),
+    ] {
         let original = format!(
             r#"{{"version":"2.1.{patch}","cwd":"SYNTHETIC_PRIVATE_PATH","session_id":"SYNTHETIC_PRIVATE_ID",
           "transcript_path":"SYNTHETIC_PRIVATE_PATH","workspace":{{"project_dir":"SYNTHETIC_PRIVATE_PATH"}},
@@ -29,6 +36,7 @@ fn accepts_documented_version_bounds_and_skips_all_unrelated_fields() {
         );
         let report = parse(&original).unwrap();
         assert_eq!(report.version.to_string(), format!("2.1.{patch}"));
+        assert_eq!(report.version.is_reviewed(), reviewed, "{patch}");
         assert_eq!(
             report.five_hour,
             Some(QuotaWindow {
@@ -44,8 +52,10 @@ fn accepts_documented_version_bounds_and_skips_all_unrelated_fields() {
     }
     for version in [
         "2.1.79",
-        "2.1.334",
+        "2.1.65536",
+        "2.0.90",
         "2.2.0",
+        "3.1.90",
         "2.1.090",
         "2.1.90-beta",
         "SYNTHETIC_PRIVATE_VERSION",

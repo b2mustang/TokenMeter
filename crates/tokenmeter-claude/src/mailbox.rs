@@ -1,6 +1,6 @@
 //! Bounded, source-bound queue between the opt-in helper and the importer.
 //! A receipt remains available under the same ID until the importer acknowledges it.
-use crate::statusline::{QuotaWindow, StatusReport};
+use crate::statusline::{ClaudeVersion, QuotaWindow, StatusReport};
 use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use std::{fmt, path::Path, time::Duration};
 use tokenmeter_core::storage::Store;
@@ -21,7 +21,8 @@ const SCHEMA: &str = "
         singleton INTEGER PRIMARY KEY CHECK(singleton=1),
         source BLOB NOT NULL CHECK(length(source)=16),
         active INTEGER NOT NULL CHECK(active IN (0,1)),
-        last_received_ms INTEGER
+        last_received_ms INTEGER,
+        imported_version TEXT CHECK(length(imported_version) BETWEEN 1 AND 64)
     ) STRICT;
     CREATE TABLE receipts(
         sequence INTEGER PRIMARY KEY,
@@ -142,7 +143,7 @@ impl Mailbox {
             }
             tx.execute_batch(SCHEMA)?;
             tx.execute(
-                "INSERT INTO binding VALUES(1,?,1,NULL)",
+                "INSERT INTO binding VALUES(1,?,1,NULL,NULL)",
                 [source.as_bytes()],
             )?;
         } else if version != 1 {
@@ -255,6 +256,20 @@ impl Mailbox {
         Ok(out)
     }
 
+    /// The producer version of the last acknowledged receipt. It outlives the
+    /// receipt so a later read can still qualify the values already imported.
+    pub fn imported_version(&self) -> Result<Option<ClaudeVersion>, MailboxError> {
+        active(&self.conn, self.source)?;
+        self.conn
+            .query_row(
+                "SELECT imported_version FROM binding WHERE singleton=1",
+                [],
+                |r| r.get::<_, Option<String>>(0),
+            )?
+            .map(|version| version.parse().map_err(|_| MailboxError::InvalidReport))
+            .transpose()
+    }
+
     /// Only the head may be acknowledged. A prior successful ACK is idempotent.
     pub fn ack(&mut self, id: Uuid) -> Result<(), MailboxError> {
         let tx = self
@@ -272,7 +287,14 @@ impl Mailbox {
         if position == Some(false) {
             return Err(MailboxError::OutOfOrder);
         }
-        tx.execute("DELETE FROM receipts WHERE id=?", [id.as_bytes()])?;
+        if position.is_some() {
+            tx.execute(
+                "UPDATE binding SET imported_version=(SELECT version FROM receipts WHERE id=?)
+                WHERE singleton=1",
+                [id.as_bytes()],
+            )?;
+            tx.execute("DELETE FROM receipts WHERE id=?", [id.as_bytes()])?;
+        }
         tx.commit()?;
         Ok(())
     }

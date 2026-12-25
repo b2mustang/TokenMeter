@@ -2,7 +2,8 @@ use crate::{
     history::{HistoryError, HistoryImport, import_history},
     mailbox::{CAPACITY, Mailbox, MailboxError},
     statusline::{
-        AccountBinding, StatusError, WindowKind, parse_statusline, quota_query, snapshots,
+        AccountBinding, ClaudeVersion, StatusError, WindowKind, parse_statusline, quota_query,
+        snapshots,
     },
 };
 use serde::Serialize;
@@ -146,6 +147,10 @@ impl From<QuotaView> for Window {
 pub struct Reading {
     source: &'static str,
     attribution: &'static str,
+    /// The Claude Code version behind the last imported callback.
+    producer_version: Option<ClaudeVersion>,
+    /// False when that version is newer than the reviewed callback schema.
+    producer_version_reviewed: Option<bool>,
     five_hour: Option<Window>,
     seven_day: Option<Window>,
 }
@@ -172,11 +177,16 @@ pub fn read(dir: &Path, id: Uuid) -> Result<Reading, Error> {
             .latest_quota(&quota_query(id, source.scope, kind), now)
             .map(|s| s.map(Window::from))
     };
+    let five_hour = latest(WindowKind::FiveHour)?;
+    let seven_day = latest(WindowKind::SevenDay)?;
+    let producer_version = mailbox.imported_version()?;
     Ok(Reading {
         source: "Claude Code statusLine",
         attribution: "unknown",
-        five_hour: latest(WindowKind::FiveHour)?,
-        seven_day: latest(WindowKind::SevenDay)?,
+        producer_version,
+        producer_version_reviewed: producer_version.map(ClaudeVersion::is_reviewed),
+        five_hour,
+        seven_day,
     })
 }
 

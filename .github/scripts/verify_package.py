@@ -46,7 +46,8 @@ def verify_claude_helper(helper):
         run("capture", profile, source, data=callback)
         view = json.loads(run("read", profile, source).stdout)
         five = view["five_hour"]
-        if (view["attribution"] != "unknown" or five["used_scale4"] != 235000
+        if (view["attribution"] != "unknown" or view["producer_version"] != "2.1.90"
+                or view["producer_version_reviewed"] is not True or five["used_scale4"] != 235000
                 or five["reset_at_ms"] != 1800000000000 or not five["stale"]
                 or five["provider_measured_at_ms"] is not None or view["seven_day"]["used_scale4"] is not None):
             raise ValueError("Unexpected synthetic quota projection")

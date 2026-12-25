@@ -13,6 +13,11 @@ use uuid::Uuid;
 
 pub const MAX_STATUSLINE_BYTES: usize = 64 * 1024;
 const PERCENT_100: u32 = 1_000_000;
+/// The first 2.1.x patch that documents subscription windows in the callback.
+const OLDEST_PATCH: u16 = 80;
+/// The newest 2.1.x patch whose callback schema has been reviewed. Later patches
+/// are accepted and reported as unreviewed. Raise this only after a review.
+const NEWEST_REVIEWED_PATCH: u16 = 333;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StatusError {
@@ -32,11 +37,18 @@ impl fmt::Display for StatusError {
 }
 impl std::error::Error for StatusError {}
 
-/// A version in the reviewed 2.1.x status-line schema range. Live verification
-/// of a particular build, account and platform is recorded separately.
+/// A 2.1.x version at or above the first documented status-line schema. Live
+/// verification of a particular build, account and platform is recorded separately.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ClaudeVersion {
     patch: u16,
+}
+
+impl ClaudeVersion {
+    /// Whether this patch falls within the reviewed schema range.
+    pub fn is_reviewed(self) -> bool {
+        self.patch <= NEWEST_REVIEWED_PATCH
+    }
 }
 
 impl FromStr for ClaudeVersion {
@@ -51,7 +63,7 @@ impl FromStr for ClaudeVersion {
         let patch = patch
             .parse::<u16>()
             .map_err(|_| StatusError::UnsupportedVersion)?;
-        if !(80..=333).contains(&patch) {
+        if patch < OLDEST_PATCH {
             return Err(StatusError::UnsupportedVersion);
         }
         Ok(Self { patch })

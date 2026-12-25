@@ -66,6 +66,27 @@ fn bounded_queue_survives_restart_and_revoke_invalidates_open_writers() {
 }
 
 #[test]
+fn imported_version_follows_acknowledged_receipts_across_restart() {
+    let f = Fixture::new();
+    let mut db = f.init();
+    let newer = parse_statusline(br#"{"version":"2.1.339"}"#.as_slice()).unwrap();
+    db.publish(&report(), 1).unwrap();
+    db.publish(&newer, 2).unwrap();
+    assert_eq!(db.imported_version(), Ok(None));
+    let list = db.peek(CAPACITY).unwrap();
+    db.ack(list[0].id).unwrap();
+    assert_eq!(db.imported_version(), Ok(Some(report().version)));
+    db.ack(list[1].id).unwrap();
+    // Repeating an earlier ACK must not disturb the recorded version.
+    db.ack(list[0].id).unwrap();
+    drop(db);
+    let mut db = Mailbox::open(&f.dir, f.source).unwrap();
+    assert_eq!(db.imported_version(), Ok(Some(newer.version)));
+    db.revoke().unwrap();
+    assert_eq!(db.imported_version(), Err(MailboxError::Revoked));
+}
+
+#[test]
 fn concurrent_publishers_preserve_separate_atomic_receipts() {
     let f = Fixture::new();
     let reader = f.init();
