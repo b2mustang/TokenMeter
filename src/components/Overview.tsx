@@ -5,6 +5,7 @@ import {
 } from '../lib/format';
 import { ColumnChart, type Series } from './ColumnChart';
 import { Costs } from './Costs';
+import { filterLabel, type UsageFilter } from './Filter';
 
 /** Fixed order and colors. A tool keeps its color whatever else is shown. */
 const usageSources: SourceName[] = ['claudeHistory', 'codexHistory', 'ollama', 'lmStudio'];
@@ -54,8 +55,8 @@ function Allowance({ label, reading }: { label: string; reading: Reading | null 
   </div>;
 }
 
-export function Overview({ overview, usage, energy, subscriptions, onSources, onRates }: {
-  overview: OverviewData; usage: Usage; energy: Energy[]; subscriptions: Subscription[]; onSources: () => void; onRates: () => void;
+export function Overview({ overview, usage, energy, filter, subscriptions, onSources, onRates }: {
+  overview: OverviewData; usage: Usage; energy: Energy[]; filter: UsageFilter; subscriptions: Subscription[]; onSources: () => void; onRates: () => void;
 }) {
   const dated = usage.rows.filter(row => row.bucket !== null);
   const undated = usage.rows.filter(row => row.bucket === null).reduce((n, row) => n + row.requests, 0);
@@ -70,7 +71,7 @@ export function Overview({ overview, usage, energy, subscriptions, onSources, on
   const sensors = [...new Set(energy.map(e => e.sensor))];
   const period = usage.boundaries[usage.boundaries.length - 1] - usage.boundaries[0];
 
-  if (!overview.sources.some(s => s.state !== 'off') && !usage.rows.length && !energy.length) {
+  if (!overview.sources.some(s => s.state !== 'off') && !filter && !usage.rows.length && !energy.length) {
     return <section className="card empty">
       <h2>Choose what TokenMeter may read</h2>
       <p>Every source is off until you turn it on. TokenMeter keeps token counts, model names and times on this computer. It never stores prompts or replies, and TokenMeter itself sends nothing over the internet.</p>
@@ -133,7 +134,7 @@ export function Overview({ overview, usage, energy, subscriptions, onSources, on
       title="Tokens by day" boundaries={usage.boundaries} series={series}
       value={(bucket, key) => addTotals(dated.filter(r => r.bucket === bucket && r.source === key).map(r => r.total)).known}
       format={v => exact(v)} formatAxis={compact}
-    /> : <section className="card empty"><p>No requests were recorded between {day(usage.boundaries[0])} and today.</p></section>}
+    /> : <section className="card empty"><p>No requests{filter && ` for ${filterLabel(filter)}`} were recorded between {day(usage.boundaries[0])} and today.</p></section>}
     {models.length > 0 && <section className="card" aria-labelledby="models-heading">
       <h2 id="models-heading">Tokens by model</h2>
       <div className="scroll"><table>

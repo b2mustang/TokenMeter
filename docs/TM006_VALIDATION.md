@@ -1,6 +1,6 @@
 # Claude Code collection and validation
 
-The native `tokenmeter-claude` helper accepts Claude Code's opt-in status-line callback, stores two allowance windows in a private local mailbox, and imports those receipts into the TM-005 quota store. The graphical desktop keeps its foundation status screen. Use the helper to inspect the observations for this work package.
+The native `tokenmeter-claude` helper accepts Claude Code's opt-in status-line callback, stores two allowance windows in a private local mailbox, and imports those receipts into the TM-005 quota store. The desktop does the same after an opt-in: it prepares the folder, shows the command to copy and displays the readings. See [Collection service and validation](SERVICE_VALIDATION.md). The steps below use the helper alone.
 
 ## Opt in for one source
 

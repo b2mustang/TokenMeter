@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CloudEnergy } from './components/CloudEnergy';
+import { Filter, matches, type UsageFilter } from './components/Filter';
 import { Overview } from './components/Overview';
 import { Rates } from './components/Rates';
 import { Settings } from './components/Settings';
@@ -37,6 +38,7 @@ async function load(days: number): Promise<Data> {
 function Desktop() {
   const [view, setView] = useState<View>('overview');
   const [days, setDays] = useState(30);
+  const [filter, setFilter] = useState<UsageFilter>('');
   const [data, setData] = useState<Data | null>(null);
   const [status, setStatus] = useState<AppStatus | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
@@ -90,6 +92,7 @@ function Desktop() {
   });
 
   const paused = data?.overview.paused ?? false;
+  const dated = data?.usage.rows.filter(row => row.bucket !== null) ?? [];
   const problem = data?.overview.problem;
   return <>
     <header className="brand">
@@ -119,12 +122,14 @@ function Desktop() {
         <div role="group" aria-label="Period">
           {ranges.map(range => <button key={range} type="button" className="tab" aria-pressed={days === range} onClick={() => setDays(range)}>Last {range} days</button>)}
         </div>
+        <Filter rows={dated} value={filter} onChange={setFilter} />
         <div className="actions">
           <button type="button" className="quiet" disabled={working} onClick={() => save('csv')}>Export CSV</button>
           <button type="button" className="quiet" disabled={working} onClick={() => save('json')}>Export JSON</button>
         </div>
       </div>
-      <Overview overview={data.overview} usage={data.usage} energy={data.energy}
+      {filter !== '' && <p className="note">Tokens, requests, API prices and cloud electricity are for your choice only. Allowances, subscriptions, power on this computer and exports still cover everything.</p>}
+      <Overview overview={data.overview} usage={{ ...data.usage, rows: data.usage.rows.filter(row => matches(row, filter)) }} energy={data.energy} filter={filter}
         subscriptions={data.preferences.subscriptions} onSources={() => setView('sources')} onRates={() => setView('rates')} />
     </>}
     {data && view === 'sources' && <Sources sources={data.overview.sources} act={act} />}

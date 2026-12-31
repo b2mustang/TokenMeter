@@ -52,6 +52,8 @@ button.danger:hover:enabled { background: #4a2c20; }
 
 .actions, .filters, .filters > div { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .filters { justify-content: space-between; margin-top: 1.25rem; }
+.filter { display: flex; align-items: center; gap: .5rem; margin-right: auto; color: var(--ink-soft); min-width: 0; }
+.filter select { width: auto; max-width: 18rem; min-width: 0; }
 .banner { border: 1px solid var(--line); border-radius: .5rem; padding: .7rem 1rem; }
 .banner.warning { border-color: var(--warning); color: var(--ink); }
 .banner.warning > span { color: var(--warning); font-weight: 700; margin-right: .35rem; }

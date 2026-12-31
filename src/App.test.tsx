@@ -244,6 +244,40 @@ describe('overview', () => {
     expect(calls('export_usage')).toEqual([{ format: 'csv', boundaries: dayBoundaries(7) }]);
   });
 
+  it('filters what it can by tool and model, and says what it cannot', async () => {
+    service();
+    render(<App />);
+    const select = await screen.findByLabelText('Show');
+    expect([...select.querySelectorAll('option')].map(o => o.textContent)).toEqual([
+      'All tools and models', 'All of Claude Code', 'synthetic-large', 'All of Codex', 'synthetic-code', 'All of Ollama', 'synthetic-local:8b',
+    ]);
+    const models = () => within(screen.getByRole('region', { name: 'Tokens by model' })).getAllByRole('rowheader').map(h => h.textContent);
+    const tile = (label: string) => screen.getByText(label, { selector: 'dt' }).parentElement!.textContent;
+    expect(models().length).toBe(3);
+    expect(screen.queryByText(/for your choice only/)).toBeNull();
+    const [everything, energy] = [tile('Tokens'), tile('Graphics energy')];
+    fireEvent.change(select, { target: { value: 'codexHistory' } });
+    expect(models()).toEqual(['synthetic-codeCodex']);
+    expect(tile('Tokens')).not.toBe(everything);
+    expect(tile('Graphics energy')).toBe(energy);
+    expect(screen.getByText(/exports still cover everything/)).toBeTruthy();
+    // A model name can contain the separator, and one model can belong to two tools.
+    fireEvent.change(select, { target: { value: 'ollama/synthetic-local:8b' } });
+    expect(models()).toEqual(['synthetic-local:8bOllama']);
+    expect(tile('The same tokens at API prices')).toContain('Not applicable');
+    // The choice stays when another period has nothing for it.
+    service({ get_usage: ({ boundaries }) => {
+      const reply = synthetic.usage(boundaries);
+      return { ...reply, rows: reply.rows.filter(row => row.source === 'claudeHistory') };
+    } });
+    click('Last 7 days');
+    await screen.findByText(/^No requests for synthetic-local:8b in Ollama were recorded/);
+    expect((screen.getByLabelText('Show') as HTMLSelectElement).value).toBe('ollama/synthetic-local:8b');
+    fireEvent.change(screen.getByLabelText('Show'), { target: { value: '' } });
+    expect(screen.queryByLabelText('Show')).toBeNull();
+    expect(models()).toEqual(['synthetic-largeClaude Code']);
+  });
+
   it('pauses, and warns when the key is unavailable while history stays visible', async () => {
     service({ get_overview: () => ({ ...synthetic.busyOverview(), paused: true, problem: 'secretStore' }) });
     render(<App />);
