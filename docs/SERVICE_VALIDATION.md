@@ -5,7 +5,7 @@
 ## Consent
 
 - Every source is off at first: Claude Code history, Claude Code quota, Codex history, Codex limits, Ollama, LM Studio and power sensors. Each is turned on separately.
-- Before the first opt-in or rate entry, TokenMeter reads no tool folder and writes no file and no credential.
+- Before the first opt-in or rate entry, TokenMeter reads no tool folder and writes no file and no credential. Changing a setting also counts as a first use, because the choice has to be kept.
 - Turning a source off withdraws consent in the database as well as in the profile. Recorded history stays until the user deletes it.
 - Pause stops all recording. Gateways keep forwarding, so tools that use them keep working, and requests made during a pause are not recorded. Log files written during a pause are imported after it, because the tools themselves keep them.
 
@@ -14,7 +14,7 @@
 | Item | Place |
 | --- | --- |
 | Usage, energy and rates | `tokenmeter.sqlite` in the application data folder |
-| Choices, source identifiers, gateway ports and counts of skipped lines | `profile.json` in the same folder |
+| Choices, source identifiers, gateway ports, counts of skipped lines and which allowance windows have already alerted | `profile.json` in the same folder |
 | Claude Code quota callbacks | a separate private folder for each opt-in |
 | Codex limits | memory only |
 | Identity key | Windows Credential Manager (this computer only), macOS Keychain or Linux Secret Service |
@@ -22,6 +22,8 @@
 The identity key is the only secret. It keys the digests of provider identifiers, and gateway tokens are derived from it. It is never written to a file, a log or an export.
 
 If the credential store is unavailable or the key is gone, nothing is collected, and stored history stays readable, exportable and deletable. The key is never replaced silently, because new records would then no longer match old ones and would be counted twice. A Linux desktop without a Secret Service cannot collect.
+
+If the application data folder is reached through a symbolic link, the folder for quota callbacks is named by its real path. Its owner and permissions, and those of every parent folder, are then checked as before.
 
 A lock file prevents two copies from collecting into one folder. A profile without its database, or a database without its profile, is reported and never overwritten.
 
@@ -35,9 +37,20 @@ A lock file prevents two copies from collecting into one folder. A profile witho
 
 These cadences are provisional and wait for the owner's decision: logs and Claude Code quota every 30 seconds, power every 10 seconds, Codex limits every 5 minutes. [Codex limits](TM007_VALIDATION.md#account-limits) are described separately.
 
+## Background, tray and alerts
+
+- Closing the window ends TokenMeter, unless the user has chosen to keep collecting in the background.
+- On Windows and macOS a tray icon shows the current allowances and sensor readings in its menu, and can open the window, pause and quit. An old reading is marked as out of date.
+- Linux has no tray icon, because many desktops have no place for one and the system does not report that. Starting TokenMeter again shows the window of the copy that is already running. This works on every platform. To quit on Linux, turn the background setting off and close the window.
+- Alerts are off until the user chooses a level. A window alerts once when it reaches that level and then stays silent until it resets, also after a restart. If the tool reports no reset time, the silence lasts for the length of the window. A reading that is out of date never alerts, and nothing alerts while collecting is paused.
+- There is no preselected level. The rule of one alert per window is provisional and waits for the owner's decision.
+- A notification contains the name of the tool and window, the percentage and the time until the reset. The system can still hide it. macOS does not report a failure, so the test button only says that the system was asked.
+
 ## Dependencies
 
 `keyring-core` 1.1.1 with one native store per platform (`windows-native-keyring-store` 1.1.0, `apple-native-keyring-store` 1.0.3, `dbus-secret-service-keyring-store` 1.1.0). The `keyring` crate itself was not used because its newest version is a prerelease. All additions are MIT or Apache-2.0, except `subtle` (BSD-3-Clause, Linux). On 2026-12-30 GitHub listed no advisory that affects any of the 29 added package versions.
+
+The desktop uses `notify-rust` 4.19.1 for notifications (`tauri-winrt-notification` 0.8.1 on Windows, `mac-notification-sys` 0.6.16 on macOS, the D-Bus library of the credential store on Linux) and the `tray-icon` feature of Tauri on Windows and macOS. All are MIT or Apache-2.0, and GitHub listed no advisory for them on the same day. Tauri's own notification plugin was not used, because it would also give the window commands that it does not need.
 
 ## Window
 
@@ -47,8 +60,10 @@ The cloud rate is stored and editable but changes no result yet, because TokenMe
 
 ## Evidence
 
-Fourteen tests drive the whole service against synthetic logs, a synthetic runtime, a synthetic Codex and an in-memory credential store. They cover each statement above that concerns consent, pause, restart, archiving, replacement, a locked or lost key, a second copy, deletion and exports, and they check that prompt, reply, path, key and token markers are absent from every file written. Ten deliberate breakages were each caught by a test.
+Sixteen tests drive the whole service against synthetic logs, a synthetic runtime, a synthetic Codex and an in-memory credential store. They cover each statement above that concerns consent, pause, restart, archiving, replacement, a locked or lost key, a second copy, deletion and exports, and they check that prompt, reply, path, key and token markers are absent from every file written. Eighteen deliberate breakages were tried. One of them, which let a copy that does not collect answer the request to show the window, was missed at first; that check has been added.
 
 CI also writes, replaces and deletes one synthetic entry in the real credential store on Windows and macOS. The Linux Secret Service has not been tested, because the runner has none. No real log folder has been read by this service.
 
-Two tests drive the commands through the real permission system. They show that each command is refused for another window and for a remote page, and that unknown sources and values are rejected. Twenty tests drive the window with synthetic replies. On Windows, a development build was started with every source off: the first screen appeared, an unknown source was refused, no database was created and the window closed normally. That run used no real source.
+Two tests drive the commands through the real permission system. They show that each command is refused for another window and for a remote page, and that unknown sources and values are rejected. Twenty-five tests drive the window with synthetic replies. On Windows, a development build was started with every source off: the first screen appeared, an unknown source was refused, no database was created and the window closed normally. That run used no real source.
+
+A second Windows build with its own name, a key store in memory and a synthetic Codex was driven through the background functions on 2026-12-30. Windows accepted a test notification and one alert. The window was hidden after closing, and the hidden application used 0.1 to 0.3 seconds of processor time in 15 seconds, including the web view. A second start ended by itself within half a second and brought the first window to the front. With the setting off, closing ended the application. Whether a notification appears on screen, how the tray menu looks and everything on macOS and Linux still need a person to check them.

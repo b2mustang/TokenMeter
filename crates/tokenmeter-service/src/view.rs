@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use tokenmeter_core::usage_store::{MetricTotal, UsageSummary};
 
+use crate::allowance::AllowanceWindow;
 use crate::profile::SourceName;
 use crate::service::ServiceError;
 
@@ -93,6 +94,16 @@ pub struct Overview {
     pub problem: Option<ServiceError>,
     pub paused: bool,
     pub sources: Vec<SourceView>,
+}
+
+/// For the tray menu, which the desktop writes itself.
+#[derive(Clone, Debug)]
+pub struct QuickView {
+    pub problem: Option<ServiceError>,
+    pub paused: bool,
+    pub any_enabled: bool,
+    pub allowances: Vec<AllowanceWindow>,
+    pub sensors: Vec<SensorView>,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]

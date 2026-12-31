@@ -7,16 +7,18 @@ use tauri::ipc::Invoke;
 use tauri::{AppHandle, Manager, Runtime, State};
 use tokenmeter_core::{AppStatus, foundation_status};
 use tokenmeter_service::{
-    CodexSearch, Config, EnergyView, ExportFormat, OsSecrets, Overview, RateInput, RateView,
-    Service, ServiceError, SourceName, UsageView,
+    CodexSearch, Config, EnergyView, ExportFormat, OsSecrets, Overview, Preferences, RateInput,
+    RateView, Service, ServiceError, SourceName, UsageView,
 };
+
+use crate::desktop::{self, Background, tray::Tray};
 
 /// Empty until the service has read the user's choices.
 #[derive(Default)]
 pub struct Backend(OnceLock<Service>);
 
 impl Backend {
-    fn service(&self) -> Result<&Service, ServiceError> {
+    pub fn service(&self) -> Result<&Service, ServiceError> {
         self.0.get().ok_or(ServiceError::NotRunning)
     }
 
@@ -35,7 +37,7 @@ fn tool_home(variable: &str, home: Option<&Path>, default: &str) -> Option<PathB
         .or_else(|| home.map(|home| home.join(default)))
 }
 
-fn config<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Config> {
+pub fn config<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Config> {
     let paths = app.path();
     let home = paths.home_dir().ok();
     let helper = std::env::current_exe().ok().and_then(|exe| {
@@ -57,13 +59,20 @@ fn config<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Config> {
 
 /// Start in the background, because the credential store may ask the user to
 /// unlock it before it answers.
-pub fn start<R: Runtime>(app: AppHandle<R>) -> Result<(), Box<dyn std::error::Error>> {
-    let config = config(&app)?;
+pub fn start<R: Runtime>(
+    app: AppHandle<R>,
+    config: Config,
+    tray: Option<Tray<R>>,
+) -> std::io::Result<()> {
     std::thread::Builder::new()
         .name("tokenmeter-start".into())
         .spawn(move || {
             let service = Service::start(config, Arc::new(OsSecrets));
-            let _ = app.state::<Backend>().0.set(service);
+            let backend = app.state::<Backend>();
+            let _ = backend.0.set(service);
+            if let Ok(service) = backend.service() {
+                desktop::watch(&app, service, tray);
+            }
         })?;
     Ok(())
 }
@@ -144,6 +153,34 @@ fn delete_history(backend: State<'_, Backend>, source: SourceName) -> Result<usi
     backend.service()?.delete_history(source)
 }
 
+#[tauri::command(async)]
+fn get_preferences(backend: State<'_, Backend>) -> Result<Preferences, ServiceError> {
+    Ok(backend.service()?.preferences())
+}
+
+#[tauri::command(async)]
+fn set_preferences(
+    backend: State<'_, Backend>,
+    background: State<'_, Background>,
+    preferences: Preferences,
+) -> Result<(), ServiceError> {
+    let service = backend.service()?;
+    service.set_preferences(&preferences)?;
+    // Closing the window right after this must already follow the new choice.
+    background.update(service);
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn send_test_notification<R: Runtime>(
+    app: AppHandle<R>,
+    backend: State<'_, Backend>,
+) -> Result<(), ServiceError> {
+    backend.service()?;
+    let body = "Allowance alerts will look like this.";
+    desktop::notify(&app, "Test notification", body)
+}
+
 pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         get_app_status,
@@ -158,6 +195,9 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         set_rate,
         export_usage,
         delete_history,
+        get_preferences,
+        set_preferences,
+        send_test_notification,
     ]
 }
 
@@ -194,6 +234,7 @@ mod tests {
     fn app() -> App<MockRuntime> {
         mock_builder()
             .manage(Backend::default())
+            .manage(Background::default())
             .invoke_handler(handler())
             .build(crate::app_context())
             .unwrap()
@@ -248,6 +289,12 @@ mod tests {
                 json!({"format": "csv", "boundaries": [0, 1]}),
             ),
             ("delete_history", source),
+            ("get_preferences", json!({})),
+            (
+                "set_preferences",
+                json!({"preferences": {"runInBackground": true, "alertPercent": 80}}),
+            ),
+            ("send_test_notification", json!({})),
         ]
     }
 
@@ -334,6 +381,16 @@ mod tests {
         assert!(root.join(name.unwrap().as_str().unwrap()).is_file());
         assert_eq!(call("set_paused", json!({"paused": true})), Ok(Value::Null));
         assert_eq!(call("get_overview", json!({})).unwrap()["paused"], true);
+        let off = json!({"runInBackground": false, "alertPercent": null});
+        assert_eq!(call("get_preferences", json!({})), Ok(off));
+        let change =
+            |preferences: Value| call("set_preferences", json!({"preferences": preferences}));
+        let on = json!({"runInBackground": true, "alertPercent": 90});
+        assert_eq!(change(on.clone()), Ok(Value::Null));
+        assert_eq!(call("get_preferences", json!({})), Ok(on));
+        let above = json!({"runInBackground": true, "alertPercent": 101});
+        assert_eq!(change(above), Err(json!("invalidInput")));
+        assert!(change(json!({"runInBackground": true, "command": "x"})).is_err());
         let deleted = call("delete_history", json!({"source": "claudeHistory"}));
         assert_eq!(deleted, Ok(json!(0)));
 

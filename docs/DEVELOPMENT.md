@@ -18,7 +18,7 @@ sudo apt-get install -y build-essential pkg-config curl wget file libwebkit2gtk-
   libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
 ```
 
-The Linux main window works independently of tray support. Launch it from the desktop menu or the installed executable on desktops without an indicator host. Closing the window exits this foundation. Tray controls and background collection belong to a later work package. The CI runner image identifies a build environment. Minimum supported end-user OS and runtime versions require installation testing. The macOS bundle declares an 11.0 deployment target.
+TokenMeter shows no tray icon on Linux, so it works the same on desktops without an indicator host. [Background, tray and alerts](SERVICE_VALIDATION.md#background-tray-and-alerts) describes how to keep it running and how to see its window again. The CI runner image identifies a build environment. Minimum supported end-user OS and runtime versions require installation testing. The macOS bundle declares an 11.0 deployment target.
 
 See the framework's [native prerequisites](https://v2.tauri.app/start/prerequisites/) and platform guides for [NSIS](https://v2.tauri.app/distribute/windows-installer/), [DEB](https://v2.tauri.app/distribute/debian/) and [DMG](https://v2.tauri.app/distribute/dmg/).
 
@@ -68,7 +68,7 @@ For an installation smoke test, record the run, package hash, OS build, native a
 
 ## Source and permission boundaries
 
-The local main window can call twelve commands, listed in `src-tauri/build.rs` and `src-tauri/capabilities/default.json`. They return the build information and sanitized views, and change the user's own choices: sources, pause, rates, exports and deletion. No command accepts a file path, a network address or free text apart from a price and a currency code, which are parsed strictly. Errors are fixed codes. The production page uses bundled assets, a restrictive CSP and a capability scoped to that window. Development uses a separate CSP for the loopback server. The window checks the form of every reply and shows an error for anything else.
+The local main window can call fifteen commands, listed in `src-tauri/build.rs` and `src-tauri/capabilities/default.json`. They return the build information and sanitized views, and change the user's own choices: sources, pause, rates, exports, deletion, background use and alerts. One command shows a fixed test notification. No command accepts a file path, a network address or free text apart from a price and a currency code, which are parsed strictly. Errors are fixed codes. The production page uses bundled assets, a restrictive CSP and a capability scoped to that window. Development uses a separate CSP for the loopback server. The window checks the form of every reply and shows an error for anything else.
 
 The window calls `tokenmeter-service`, which owns collection. See [Collection service and validation](SERVICE_VALIDATION.md).
 

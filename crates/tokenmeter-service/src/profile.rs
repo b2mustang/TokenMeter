@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tokenmeter_core::storage::{Coverage, Provider, ScopeKind, SourceKind, SourceRegistration};
@@ -92,6 +93,16 @@ pub(crate) struct SourceSettings {
     pub gateway: Option<GatewaySettings>,
 }
 
+/// Choices about the application itself. Both are off until the user decides.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Preferences {
+    /// Keep collecting after the window is closed.
+    pub run_in_background: bool,
+    /// Alert when an allowance window reaches this percentage.
+    pub alert_percent: Option<u8>,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Profile {
@@ -99,6 +110,11 @@ pub(crate) struct Profile {
     pub host: Uuid,
     pub paused: bool,
     pub sources: BTreeMap<SourceName, SourceSettings>,
+    #[serde(default)]
+    pub preferences: Preferences,
+    /// Allowance windows that already alerted, and until when they stay silent.
+    #[serde(default)]
+    pub alerted: BTreeMap<String, i64>,
 }
 
 pub(crate) fn hex(bytes: &[u8; 32]) -> String {
@@ -127,6 +143,8 @@ impl Profile {
             host: Uuid::new_v4(),
             paused: false,
             sources: BTreeMap::new(),
+            preferences: Preferences::default(),
+            alerted: BTreeMap::new(),
         }
     }
 
@@ -236,14 +254,24 @@ pub(crate) fn private_directory(directory: &Path) -> io::Result<()> {
 /// same energy twice and overwrite each other's choices.
 pub(crate) fn lock_directory(directory: &Path) -> Result<File, ServiceError> {
     let file = private_file(&directory.join("lock")).map_err(|_| ServiceError::Storage)?;
-    match file.try_lock() {
-        Ok(()) => Ok(file),
-        Err(fs::TryLockError::WouldBlock) => Err(ServiceError::InUse),
-        Err(fs::TryLockError::Error(_)) => Err(ServiceError::Storage),
+    // `is_locked` in another process can hold it for a moment.
+    for _ in 0..3 {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(fs::TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(50)),
+            Err(fs::TryLockError::Error(_)) => return Err(ServiceError::Storage),
+        }
     }
+    Err(ServiceError::InUse)
 }
 
-fn private_file(path: &Path) -> io::Result<File> {
+/// Whether another process collects into this folder. Creates nothing.
+pub(crate) fn is_locked(directory: &Path) -> bool {
+    File::open(directory.join("lock"))
+        .is_ok_and(|file| matches!(file.try_lock(), Err(fs::TryLockError::WouldBlock)))
+}
+
+pub(crate) fn private_file(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]

@@ -4,7 +4,7 @@ import { count, flag, instant, list, nullable, oneOf, record, text, whole, type 
 export { isTauri };
 
 const sourceName = oneOf('claudeHistory', 'claudeQuota', 'codexHistory', 'codexQuota', 'ollama', 'lmStudio', 'telemetry');
-const problem = oneOf('profile', 'secretStore', 'inUse', 'storage', 'busy', 'random', 'invalidInput', 'notRunning', 'rateOrder', 'export');
+const problem = oneOf('profile', 'secretStore', 'inUse', 'storage', 'busy', 'random', 'invalidInput', 'notRunning', 'rateOrder', 'export', 'notification');
 
 const appStatus = record({ appName: oneOf('TokenMeter'), version: text, buildTarget: text });
 
@@ -64,6 +64,8 @@ const rates = list(record({
   taxes: oneOf('included', 'excluded', 'unknown'),
 }));
 
+const preferences = record({ runInBackground: flag, alertPercent: nullable(count) });
+
 export type AppStatus = Shape<typeof appStatus>;
 export type SourceName = Shape<typeof sourceName>;
 export type Problem = Shape<typeof problem>;
@@ -75,6 +77,7 @@ export type UsageRow = Shape<typeof usageRow>;
 export type Usage = Shape<typeof usage>;
 export type Energy = Shape<typeof energy>[number];
 export type Rate = Shape<typeof rates>[number];
+export type Preferences = Shape<typeof preferences>;
 export interface RateInput {
   series: Rate['series'];
   currency: string;
@@ -118,4 +121,7 @@ export const setPaused = (paused: boolean) => call('set_paused', nothing, { paus
 export const refreshSources = () => call('refresh_sources', nothing);
 export const setRate = (rate: RateInput) => call('set_rate', nothing, { rate });
 export const exportUsage = (format: 'csv' | 'json', boundaries: number[]) => call('export_usage', text, { format, boundaries });
+export const getPreferences = () => call('get_preferences', preferences);
+export const setPreferences = (preferences: Preferences) => call('set_preferences', nothing, { preferences });
+export const sendTestNotification = () => call('send_test_notification', nothing);
 export const deleteHistory = (source: SourceName) => call('delete_history', count, { source });

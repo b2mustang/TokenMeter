@@ -587,6 +587,96 @@ fn codex_limits_are_asked_only_after_opt_in_and_failures_are_explained() {
 }
 
 #[test]
+fn alerts_need_a_choice_and_a_current_reading_and_survive_a_restart() {
+    let name = SourceName::CodexQuota;
+    let rig = Rig::new();
+    install_codex(
+        &rig,
+        &json!({"id": 1, "result": {"rateLimits": {
+            "primary": {"usedPercent": 85, "windowDurationMins": 300, "resetsAt": 4_000_000_000_i64},
+            "secondary": {"usedPercent": 99, "windowDurationMins": 10080, "resetsAt": 1000}}}}),
+    );
+    let service = rig.start();
+    assert_eq!(service.preferences(), Preferences::default());
+    service.set_enabled(name, true).unwrap();
+    wait_for("limits", || !source(&service, name).limits.is_empty());
+    service.refresh();
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(service.take_alerts().is_empty());
+
+    let choose = |service: &Service, alert_percent| {
+        service.set_preferences(&Preferences {
+            run_in_background: true,
+            alert_percent,
+        })
+    };
+    for invalid in [0, 101] {
+        let refused = choose(&service, Some(invalid));
+        assert_eq!(refused, Err(ServiceError::InvalidInput));
+    }
+    choose(&service, Some(80)).unwrap();
+    service.refresh();
+    let mut alerts = Vec::new();
+    wait_for("alert", || {
+        alerts.extend(service.take_alerts());
+        !alerts.is_empty()
+    });
+    // The other window was reset long ago, so its 99% means nothing now.
+    let titles: Vec<_> = alerts.iter().map(|a| (a.title(), a.percent())).collect();
+    assert_eq!(titles, [("Codex, 5-hour window".to_owned(), 85)]);
+    let quick = service.quick_view();
+    assert!(quick.any_enabled && !quick.paused && quick.problem.is_none());
+    assert_eq!(quick.allowances.len(), 2);
+    drop(service);
+
+    // The same period does not alert again after a restart.
+    let service = rig.start();
+    let kept = service.preferences();
+    assert_eq!(
+        (kept.run_in_background, kept.alert_percent),
+        (true, Some(80))
+    );
+    wait_for("limits", || !source(&service, name).limits.is_empty());
+    service.refresh();
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(service.take_alerts().is_empty());
+    // A lower threshold is a new choice.
+    choose(&service, Some(70)).unwrap();
+    service.refresh();
+    wait_for("second alert", || !service.take_alerts().is_empty());
+}
+
+#[test]
+fn a_second_copy_asks_the_first_one_to_show_its_window() {
+    let rig = Rig::new();
+    let first = rig.start();
+    let wait = Duration::from_millis(200);
+    // Nobody collects yet, so there is nothing to show.
+    let data = rig.config.data_dir.clone();
+    assert!(!Service::show_running_copy(&data, wait));
+    assert!(!data.exists());
+    first.set_enabled(SourceName::ClaudeHistory, true).unwrap();
+    assert!(!first.take_show_request());
+    let second = rig.start();
+    assert_eq!(second.overview().problem, Some(ServiceError::InUse));
+    // Without an answer the request is withdrawn.
+    assert!(!Service::show_running_copy(&data, wait));
+    assert!(!first.take_show_request());
+    std::thread::scope(|scope| {
+        let asked = scope.spawn(|| Service::show_running_copy(&data, Duration::from_secs(20)));
+        wait_for("request", || first.take_show_request());
+        assert!(asked.join().unwrap());
+    });
+    // Only the copy that collects may answer a request.
+    std::fs::write(data.join("show-window"), "").unwrap();
+    assert!(!second.take_show_request());
+    assert!(first.take_show_request());
+    // Once it has stopped, the next copy starts normally.
+    drop(first);
+    assert!(!Service::show_running_copy(&data, wait));
+}
+
+#[test]
 fn turning_a_source_off_withdraws_consent_in_the_database_too() {
     let rig = Rig::new();
     let name = SourceName::CodexHistory;

@@ -21,6 +21,7 @@ function service(replies: Replies = {}) {
     get_usage: ({ boundaries }) => synthetic.usage(boundaries),
     get_energy: ({ boundaries }) => synthetic.energy(boundaries),
     get_rates: () => synthetic.rates,
+    get_preferences: () => synthetic.preferences,
     ...replies,
   };
   vi.mocked(invoke).mockImplementation(async (command, input) => (all[command] ?? (() => null))(input as Arguments));
@@ -241,5 +242,52 @@ describe('numbers', () => {
     expect(edges.length).toBe(91);
     expect(edges.every(ms => new Date(ms).getHours() === 0)).toBe(true);
     expect(new Date(edges.at(-1)!)).toEqual(new Date(2026, 2, 31));
+  });
+});
+
+describe('settings', () => {
+  const open = async (replies: Replies = {}) => {
+    service(replies);
+    render(<App />);
+    await screen.findByText('Tokens');
+    click('Settings');
+  };
+
+  it('changes one choice and keeps the other', async () => {
+    let stored = { runInBackground: false, alertPercent: null as number | null };
+    await open({
+      get_preferences: () => stored,
+      set_preferences: input => { stored = (input as unknown as { preferences: typeof stored }).preferences; return null; },
+    });
+    const background = () => screen.getByRole('checkbox', { name: /keep collecting/i }) as HTMLInputElement;
+    const level = () => screen.getByLabelText('Alert me at') as HTMLSelectElement;
+    expect([background().checked, level().value]).toEqual([false, '']);
+    fireEvent.click(background());
+    await waitFor(() => expect(background().checked).toBe(true));
+    fireEvent.change(level(), { target: { value: '80' } });
+    await waitFor(() => expect(level().value).toBe('80'));
+    expect(stored).toEqual({ runInBackground: true, alertPercent: 80 });
+    fireEvent.change(level(), { target: { value: '' } });
+    await waitFor(() => expect(stored).toEqual({ runInBackground: true, alertPercent: null }));
+  });
+
+  it.each([
+    ['x86_64-pc-windows-msvc', /notification area of the taskbar/i],
+    ['aarch64-apple-darwin', /menu bar/i],
+    ['x86_64-unknown-linux-gnu', /start tokenmeter again/i],
+  ])('says how to come back on %s', async (buildTarget, hint) => {
+    await open({ get_app_status: () => ({ ...synthetic.status, buildTarget }) });
+    await screen.findByText(hint);
+  });
+
+  it('never claims that a notification was seen', async () => {
+    let refuse = false;
+    await open({ send_test_notification: () => refuse ? Promise.reject('notification') : null });
+    click('Send a test notification');
+    await screen.findByText(/asked the system to show/i);
+    refuse = true;
+    click('Send a test notification');
+    await screen.findByText(/did not accept the notification/i);
+    expect(screen.queryByText(/asked the system to show/i)).toBeNull();
   });
 });

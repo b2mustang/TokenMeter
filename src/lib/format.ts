@@ -21,6 +21,7 @@ export const problemText: Record<Problem, string> = {
   notRunning: 'TokenMeter is still starting.',
   rateOrder: 'The start must be later than the start of the current rate, and not in the future.',
   export: 'TokenMeter could not save the file in your Downloads folder.',
+  notification: 'The system did not accept the notification. Check that notifications are allowed for TokenMeter.',
 };
 
 /** Local midnights: `days` complete buckets that end with today. */

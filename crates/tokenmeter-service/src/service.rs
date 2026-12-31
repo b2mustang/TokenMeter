@@ -24,16 +24,17 @@ use tokenmeter_telemetry::{Meter, Reading, Telemetry};
 use tokio::sync::mpsc as queue;
 use uuid::Uuid;
 
+use crate::allowance::{self, AllowanceWindow};
 use crate::export::{self, ExportFormat};
 use crate::logs::{LogImporter, Step};
 use crate::profile::{
-    GatewaySettings, Profile, SourceName, SourceSettings, database, hex, lock_directory,
-    private_directory,
+    GatewaySettings, Preferences, Profile, SourceName, SourceSettings, database, hex, is_locked,
+    lock_directory, private_directory, private_file,
 };
 use crate::secrets::{SecretStore, SecretUnavailable};
 use crate::view::{
-    CostView, EnergyView, GatewayView, LimitView, Overview, QuotaSetup, RateInput, RateSeriesName,
-    RateView, SensorView, SourceState, SourceView, TaxName, UsageRow, UsageView,
+    CostView, EnergyView, GatewayView, LimitView, Overview, QuickView, QuotaSetup, RateInput,
+    RateSeriesName, RateView, SensorView, SourceState, SourceView, TaxName, UsageRow, UsageView,
 };
 
 /// Provisional cadences. The owner has not yet chosen product defaults.
@@ -50,6 +51,9 @@ const LIMITS_TIMEOUT: Duration = Duration::from_secs(30);
 /// The user can ask for a new reading, but not in quick succession.
 const LIMITS_AGAIN_AFTER: Duration = Duration::from_secs(30);
 const LIMITS_FRESH_MS: i64 = 15 * 60 * 1000;
+/// Alerts that the desktop has not shown yet.
+const MAX_ALERTS: usize = 16;
+const SHOW_FILE: &str = "show-window";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -69,6 +73,8 @@ pub enum ServiceError {
     /// A rate must start after the current one, and not in the future.
     RateOrder,
     Export,
+    /// The system did not accept a notification.
+    Notification,
 }
 
 impl fmt::Display for ServiceError {
@@ -125,14 +131,15 @@ struct State {
     gateways: BTreeMap<SourceName, RunningGateway>,
     meter: Option<Meter>,
     sensors: Option<Vec<SensorView>>,
-    quota: Option<serde_json::Value>,
+    quota: Option<collector::Reading>,
     /// What Codex reported, and when. Kept in memory only.
     limits: Option<(i64, Vec<LimitWindow>)>,
     /// Why the last reading failed. None in it means that Codex was not found.
     limits_failure: Option<Option<LimitsError>>,
     last_success: BTreeMap<SourceName, i64>,
     failing: BTreeSet<SourceName>,
-    unsaved_gaps: bool,
+    alerts: Vec<AllowanceWindow>,
+    unsaved_changes: bool,
 }
 
 enum Signal {
@@ -193,7 +200,8 @@ impl State {
             limits_failure: None,
             last_success: BTreeMap::new(),
             failing: BTreeSet::new(),
-            unsaved_gaps: false,
+            alerts: Vec::new(),
+            unsaved_changes: false,
         };
         state.problem = state.open(&config.data_dir, secrets).err();
         state
@@ -347,7 +355,7 @@ impl State {
                         gaps.rejected += found.rejected;
                         gaps.oversized += found.oversized;
                         gaps.files_without_usage += found.files_without_usage;
-                        self.unsaved_gaps |= *gaps != old;
+                        self.unsaved_changes |= *gaps != old;
                     }
                     self.outcome(name, true);
                     return true;
@@ -361,12 +369,74 @@ impl State {
         false
     }
 
-    fn save_gaps(&mut self, directory: &Path) {
-        if self.unsaved_gaps
+    /// What the tools reported last, in one form. Empty for sources that are off.
+    fn allowances(&self, now: i64) -> Vec<AllowanceWindow> {
+        let mut windows = Vec::new();
+        if let Some(reading) = &self.quota
+            && self.enabled(SourceName::ClaudeQuota)
+        {
+            for (window, minutes) in [(&reading.five_hour, 300), (&reading.seven_day, 10_080)] {
+                if let Some(window) = window
+                    && let Some(used_scale4) = window.used_scale4
+                {
+                    windows.push(AllowanceWindow {
+                        source: SourceName::ClaudeQuota,
+                        limit: "claude".into(),
+                        name: None,
+                        window_minutes: Some(minutes),
+                        used_scale4,
+                        reset_at_ms: window.reset_at_ms,
+                        stale: window.stale || window.reset_at_ms.is_some_and(|r| now >= r),
+                    });
+                }
+            }
+        }
+        if let Some((received, limits)) = &self.limits
+            && self.enabled(SourceName::CodexQuota)
+        {
+            let views = limit_views(*received, limits, now).into_iter();
+            windows.extend(views.map(|view| {
+                AllowanceWindow {
+                    source: SourceName::CodexQuota,
+                    name: view
+                        .name
+                        .or((view.limit != "codex").then(|| view.limit.clone())),
+                    limit: view.limit,
+                    window_minutes: view.window_minutes,
+                    used_scale4: view.used_scale4,
+                    reset_at_ms: view.reset_at_ms,
+                    stale: view.stale,
+                }
+            }));
+        }
+        windows
+    }
+
+    /// Queue an alert for each window that has just reached the user's threshold.
+    fn check_alerts(&mut self, now: i64) {
+        if self.paused() || self.problem.is_some() {
+            return;
+        }
+        let windows = self.allowances(now);
+        let Some(profile) = &mut self.profile else {
+            return;
+        };
+        let Some(percent) = profile.preferences.alert_percent else {
+            return;
+        };
+        let before = profile.alerted.clone();
+        let due = allowance::due(&windows, percent, &mut profile.alerted, now);
+        self.unsaved_changes |= profile.alerted != before;
+        self.alerts.extend(due);
+        self.alerts.truncate(MAX_ALERTS);
+    }
+
+    fn save_changes(&mut self, directory: &Path) {
+        if self.unsaved_changes
             && let Some(profile) = &self.profile
             && profile.save(directory).is_ok()
         {
-            self.unsaved_gaps = false;
+            self.unsaved_changes = false;
         }
     }
 
@@ -391,9 +461,7 @@ impl State {
         if self.collecting(SourceName::ClaudeQuota)
             && let Some(id) = self.quota_source()
         {
-            let reading = collector::read(&quota_directory(&config.data_dir, id), id)
-                .ok()
-                .and_then(|reading| serde_json::to_value(reading).ok());
+            let reading = collector::read(&quota_directory(&config.data_dir, id), id).ok();
             self.outcome(SourceName::ClaudeQuota, reading.is_some());
             if reading.is_some() {
                 self.quota = reading;
@@ -560,10 +628,11 @@ impl Worker {
                 scan_at = now + SCAN_EVERY;
                 lock(&self.state).scan(&self.config);
             }
+            lock(&self.state).check_alerts(now_ms());
             // One batch at a time, so commands and other sources stay prompt.
             busy = lock(&self.state).import();
             if !busy {
-                lock(&self.state).save_gaps(&self.config.data_dir);
+                lock(&self.state).save_changes(&self.config.data_dir);
             }
         }
         self.shut_down();
@@ -749,7 +818,7 @@ impl Worker {
         }
         let mut state = lock(&self.state);
         state.flush_meter();
-        state.save_gaps(&self.config.data_dir);
+        state.save_changes(&self.config.data_dir);
     }
 }
 
@@ -917,6 +986,79 @@ impl Service {
         Ok(())
     }
 
+    pub fn preferences(&self) -> Preferences {
+        let state = lock(&self.state);
+        (state.profile.as_ref()).map_or_else(Preferences::default, |p| p.preferences.clone())
+    }
+
+    pub fn set_preferences(&self, preferences: &Preferences) -> Result<(), ServiceError> {
+        if (preferences.alert_percent).is_some_and(|p| !(1..=100).contains(&p)) {
+            return Err(ServiceError::InvalidInput);
+        }
+        let mut state = lock(&self.state);
+        if state.profile.is_none() {
+            state.prepare(&self.config.data_dir, self.secrets.as_ref())?;
+        }
+        let problem = state.problem.unwrap_or(ServiceError::Storage);
+        let profile = state.profile.as_mut().ok_or(problem)?;
+        let mut changed = profile.clone();
+        if changed.preferences.alert_percent != preferences.alert_percent {
+            // A new threshold may alert again in the same period.
+            changed.alerted.clear();
+        }
+        changed.preferences = preferences.clone();
+        changed.save(&self.config.data_dir)?;
+        *profile = changed;
+        state.alerts.clear();
+        Ok(())
+    }
+
+    /// The state in brief, for a tray menu.
+    pub fn quick_view(&self) -> QuickView {
+        let state = lock(&self.state);
+        let sensors = state.sensors.as_deref().unwrap_or_default();
+        QuickView {
+            problem: state.problem,
+            paused: state.paused(),
+            any_enabled: SourceName::ALL.iter().any(|name| state.enabled(*name)),
+            allowances: state.allowances(now_ms()),
+            sensors: (sensors.iter())
+                .filter(|_| state.collecting(SourceName::Telemetry))
+                .cloned()
+                .collect(),
+        }
+    }
+
+    /// Alerts to show now. Each is returned once.
+    pub fn take_alerts(&self) -> Vec<AllowanceWindow> {
+        std::mem::take(&mut lock(&self.state).alerts)
+    }
+
+    /// Whether another copy that collects into the same folder asked this one to
+    /// show its window.
+    pub fn take_show_request(&self) -> bool {
+        let owner = lock(&self.state).lock.is_some();
+        owner && std::fs::remove_file(self.config.data_dir.join(SHOW_FILE)).is_ok()
+    }
+
+    /// Ask the copy that already collects into the folder to show its window.
+    /// False if there is none, or if it does not react. Call this before `start`.
+    pub fn show_running_copy(data_dir: &Path, wait: Duration) -> bool {
+        let request = data_dir.join(SHOW_FILE);
+        if !is_locked(data_dir) || private_file(&request).is_err() {
+            return false;
+        }
+        let deadline = Instant::now() + wait;
+        while Instant::now() < deadline {
+            if !request.exists() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        // Withdraw it. If that fails, the other copy has just taken it.
+        std::fs::remove_file(&request).is_err()
+    }
+
     /// Look for new data now, and try a failed credential store again.
     pub fn refresh(&self) {
         lock(&self.state).retry_key(self.secrets.as_ref());
@@ -1009,7 +1151,7 @@ impl Service {
                 .filter(|s| s.enabled && name == SourceName::ClaudeQuota)
                 .map(|s| QuotaSetup {
                     command: self.quota_command(s.id),
-                    reading: state.quota.clone(),
+                    reading: (state.quota.as_ref()).and_then(|r| serde_json::to_value(r).ok()),
                 }),
             limits: match &state.limits {
                 Some((received, windows)) if name == SourceName::CodexQuota && enabled => {

@@ -119,12 +119,12 @@ pub fn revoke(dir: &Path, id: Uuid) -> Result<(), Error> {
 #[derive(Serialize)]
 pub struct Window {
     availability: &'static str,
-    used_scale4: Option<i64>,
-    reset_at_ms: Option<i64>,
+    pub used_scale4: Option<i64>,
+    pub reset_at_ms: Option<i64>,
     received_at_ms: i64,
     last_distinct_at_ms: i64,
     provider_measured_at_ms: Option<i64>,
-    stale: bool,
+    pub stale: bool,
 }
 impl From<QuotaView> for Window {
     fn from(q: QuotaView) -> Self {
@@ -151,8 +151,8 @@ pub struct Reading {
     producer_version: Option<ClaudeVersion>,
     /// False when that version is newer than the reviewed callback schema.
     producer_version_reviewed: Option<bool>,
-    five_hour: Option<Window>,
-    seven_day: Option<Window>,
+    pub five_hour: Option<Window>,
+    pub seven_day: Option<Window>,
 }
 pub fn read(dir: &Path, id: Uuid) -> Result<Reading, Error> {
     let mut mailbox = Mailbox::open(dir, id)?;

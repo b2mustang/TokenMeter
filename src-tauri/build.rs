@@ -12,6 +12,9 @@ const COMMANDS: &[&str] = &[
     "set_rate",
     "export_usage",
     "delete_history",
+    "get_preferences",
+    "set_preferences",
+    "send_test_notification",
 ];
 
 fn main() {

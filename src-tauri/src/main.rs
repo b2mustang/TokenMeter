@@ -1,10 +1,15 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod backend;
+mod desktop;
+
+use std::time::Duration;
 
 use backend::Backend;
+use desktop::{Background, tray::Tray};
 use tauri::webview::NewWindowResponse;
 use tauri::{Manager, RunEvent, Url, WebviewWindowBuilder};
+use tokenmeter_service::Service;
 
 fn allow_navigation(url: &Url, development: bool) -> bool {
     if !url.username().is_empty() || url.password().is_some() {
@@ -25,9 +30,18 @@ fn app_context<R: tauri::Runtime>() -> tauri::Context<R> {
 fn main() {
     let app = tauri::Builder::default()
         .manage(Backend::default())
+        .manage(Background::default())
         .invoke_handler(backend::handler())
+        .on_window_event(desktop::window_event)
         .setup(|app| {
-            backend::start(app.handle().clone())?;
+            let config = backend::config(app.handle())?;
+            if Service::show_running_copy(&config.data_dir, Duration::from_secs(3)) {
+                // Nothing has been started here yet.
+                std::process::exit(0);
+            }
+            // The window works without a tray icon.
+            let tray = Tray::build(app.handle()).ok().flatten();
+            backend::start(app.handle().clone(), config, tray)?;
             let window = app
                 .config()
                 .app
@@ -42,10 +56,12 @@ fn main() {
         })
         .build(app_context())
         .expect("could not start the TokenMeter desktop window");
-    app.run(|app, event| {
-        if let RunEvent::Exit = event {
-            app.state::<Backend>().stop();
-        }
+    app.run(|app, event| match event {
+        RunEvent::Exit => app.state::<Backend>().stop(),
+        // The user chose the application in the Dock.
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { .. } => desktop::show_window(app),
+        _ => {}
     });
 }
 

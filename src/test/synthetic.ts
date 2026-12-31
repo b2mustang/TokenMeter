@@ -72,4 +72,5 @@ export const energy = (boundaries: number[]) => boundaries.slice(1).flatMap((_, 
 export const rates = [
   { series: 'local', currency: 'USD', microsPerKwh: '150000', fromMs: Date.UTC(2026, 0, 5), taxes: 'included' },
 ];
+export const preferences = { runInBackground: false, alertPercent: null as number | null };
 export const status = { appName: 'TokenMeter', version: '0.0.0-test', buildTarget: 'synthetic-target' };

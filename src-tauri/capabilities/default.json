@@ -14,6 +14,9 @@
     "allow-get-rates",
     "allow-set-rate",
     "allow-export-usage",
-    "allow-delete-history"
+    "allow-delete-history",
+    "allow-get-preferences",
+    "allow-set-preferences",
+    "allow-send-test-notification"
   ]
 }

@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Overview } from './components/Overview';
 import { Rates } from './components/Rates';
+import { Settings } from './components/Settings';
 import { Sources } from './components/Sources';
 import {
-  DesktopError, exportUsage, getAppStatus, getEnergy, getOverview, getRates, getUsage, isTauri,
-  refreshSources, setPaused, type AppStatus, type Energy, type Overview as OverviewData, type Rate, type Usage,
+  DesktopError, exportUsage, getAppStatus, getEnergy, getOverview, getPreferences, getRates, getUsage, isTauri,
+  refreshSources, setPaused, type AppStatus, type Energy, type Overview as OverviewData, type Preferences, type Rate, type Usage,
 } from './lib/desktop';
 import { dayBoundaries, problemText } from './lib/format';
 
-type View = 'overview' | 'sources' | 'rates';
-interface Data { overview: OverviewData; usage: Usage; energy: Energy[]; rates: Rate[] }
+type View = 'overview' | 'sources' | 'rates' | 'settings';
+interface Data { overview: OverviewData; usage: Usage; energy: Energy[]; rates: Rate[]; preferences: Preferences }
 
 const POLL_MS = 5000;
 const ranges = [7, 30, 90];
@@ -21,10 +22,10 @@ const starting = (error: unknown) => error instanceof DesktopError && error.prob
 
 async function load(days: number): Promise<Data> {
   const boundaries = dayBoundaries(days);
-  const [overview, usage, energy, rates] = await Promise.all([
-    getOverview(), getUsage(boundaries), getEnergy(boundaries), getRates(),
+  const [overview, usage, energy, rates, preferences] = await Promise.all([
+    getOverview(), getUsage(boundaries), getEnergy(boundaries), getRates(), getPreferences(),
   ]);
-  return { overview, usage, energy, rates };
+  return { overview, usage, energy, rates, preferences };
 }
 
 function Desktop() {
@@ -89,10 +90,10 @@ function Desktop() {
       <span className="mark" aria-hidden="true"><i /><i /><i /></span>
       <h1>TokenMeter</h1>
       <nav aria-label="Views">
-        {(['overview', 'sources', 'rates'] as const).map(name => <button
+        {(['overview', 'sources', 'rates', 'settings'] as const).map(name => <button
           key={name} type="button" className="tab" aria-current={view === name ? 'page' : undefined}
           onClick={() => { setView(name); setNotice(null); }}
-        >{{ overview: 'Overview', sources: 'Sources', rates: 'Rates' }[name]}</button>)}
+        >{{ overview: 'Overview', sources: 'Sources', rates: 'Rates', settings: 'Settings' }[name]}</button>)}
       </nav>
       {data && <div className="actions">
         <button type="button" className="quiet" disabled={working} onClick={() => act(refreshSources)}>Refresh</button>
@@ -121,6 +122,7 @@ function Desktop() {
     </>}
     {data && view === 'sources' && <Sources sources={data.overview.sources} act={act} />}
     {data && view === 'rates' && <Rates rates={data.rates} act={act} />}
+    {data && view === 'settings' && <Settings preferences={data.preferences} target={status?.buildTarget ?? ''} act={act} />}
     {status && <footer>TokenMeter {status.version}, {status.buildTarget}</footer>}
   </>;
 }
