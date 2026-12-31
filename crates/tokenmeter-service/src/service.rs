@@ -488,8 +488,17 @@ fn limit_views(received_at_ms: i64, windows: &[LimitWindow], now: i64) -> Vec<Li
         .collect()
 }
 
+/// The mailbox refuses a path with a link in it, because the link could be
+/// changed later. Some systems reach every home folder through one, so name the
+/// real folder. The mailbox then checks each of its parents.
 fn quota_directory(data_dir: &Path, id: Uuid) -> PathBuf {
-    data_dir.join(format!("claude-quota-{id}"))
+    let real = match cfg!(unix) {
+        true => std::fs::canonicalize(data_dir).ok(),
+        // Windows would return a form that other programs may not accept.
+        false => None,
+    };
+    let folder = format!("claude-quota-{id}");
+    real.as_deref().unwrap_or(data_dir).join(folder)
 }
 
 /// Derived, so that the installation has only one secret to keep.

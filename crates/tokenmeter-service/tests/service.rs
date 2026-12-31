@@ -446,7 +446,14 @@ fn a_gateway_records_only_while_on_and_not_paused() {
 
 #[test]
 fn claude_quota_shows_its_command_and_then_the_reported_windows() {
-    let rig = Rig::new();
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut rig = Rig::new();
+    // Some systems reach the home folder through a link.
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&rig.root, rig.root.join("link")).unwrap();
+        rig.config.data_dir = rig.root.join("link/data");
+    }
     let name = SourceName::ClaudeQuota;
     let service = rig.start();
     service.set_enabled(name, true).unwrap();
