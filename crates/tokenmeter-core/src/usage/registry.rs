@@ -5,6 +5,7 @@ use uuid::Uuid;
 
 /// An adapter-defined model/revision/quantization code or an explicitly
 /// chosen project alias. Never derive a label from a path or conversation.
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RegistryLabel(String);
 
 impl RegistryLabel {
@@ -21,6 +22,22 @@ impl RegistryLabel {
             return Err(StoreError::Invalid);
         }
         Ok(Self(value.to_owned()))
+    }
+
+    /// A model name as a local runtime reports it, such as `publisher/model`.
+    /// At most three label segments, so absolute and traversing paths never fit.
+    pub fn model(value: &str) -> Result<Self, StoreError> {
+        if value.len() > 80 || value.split('/').count() > 3 {
+            return Err(StoreError::Invalid);
+        }
+        for segment in value.split('/') {
+            Self::new(segment)?;
+        }
+        Ok(Self(value.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
     }
 }
 
