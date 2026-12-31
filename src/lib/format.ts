@@ -1,4 +1,4 @@
-import type { ListCost, Problem, SourceName, Total } from './desktop';
+import type { CloudEnergy, ListCost, Problem, SourceName, Total } from './desktop';
 
 export const sourceLabels: Record<SourceName, string> = {
   claudeHistory: 'Claude Code',
@@ -85,6 +85,19 @@ export function addCosts(costs: ListCost[]): ListCost {
     priced: sum.priced + next.priced, atLeast: sum.atLeast + next.atLeast, unpriced: sum.unpriced + next.unpriced,
   }, null);
 }
+
+/** Null when no assumption applies to anything in the list. */
+export function addCloudEnergy(list: CloudEnergy[]): CloudEnergy {
+  return list.reduce((sum, next) => sum === null || next === null ? sum ?? next : {
+    lowNanowattHours: sum.lowNanowattHours + next.lowNanowattHours, highNanowattHours: sum.highNanowattHours + next.highNanowattHours,
+    estimated: sum.estimated + next.estimated, leftOut: sum.leftOut + next.leftOut, withoutRate: sum.withoutRate + next.withoutRate,
+    costs: [...groupBy([...sum.costs, ...next.costs], c => c.currency)].map(([currency, costs]) => ({
+      currency, lowMicros: costs.reduce((n, c) => n + c.lowMicros, 0n), highMicros: costs.reduce((n, c) => n + c.highMicros, 0n),
+    })),
+  }, null);
+}
+
+export const range = (low: string, high: string) => low === high ? low : `${low} to ${high}`;
 
 /** Null when no request has a known price. That is not the same as free. */
 export function listPrice(cost: ListCost): string | null {

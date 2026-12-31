@@ -8,6 +8,7 @@ use std::path::Path;
 use serde::Deserialize;
 use time::OffsetDateTime;
 
+use crate::profile::EnergyAssumption;
 use crate::service::ServiceError;
 use crate::view::{TotalView, UsageView};
 
@@ -33,8 +34,8 @@ fn utc(ms: i64) -> String {
     )
 }
 
-/// Billionths of a dollar as a decimal, without rounding.
-fn usd(nano: &str) -> String {
+/// Billionths of a dollar or watt-hour as a decimal, without rounding.
+fn billionths(nano: &str) -> String {
     let digits = format!("{nano:0>10}");
     let (whole, fraction) = digits.split_at(digits.len() - 9);
     format!("{whole}.{fraction}")
@@ -55,7 +56,10 @@ fn csv(view: &UsageView) -> String {
     ] {
         let _ = write!(out, ",{name}_tokens,{name}_unknown_requests");
     }
-    out.push_str(",api_list_price_usd,api_price_at_least_requests,api_price_unknown_requests");
+    out.push_str(
+        ",api_list_price_usd,api_price_at_least_requests,api_price_unknown_requests\
+         ,cloud_energy_assumed_low_wh,cloud_energy_assumed_high_wh,cloud_energy_unknown_requests",
+    );
     out.push_str("\r\n");
     for row in &view.rows {
         let (start, end) = row.bucket.map_or_else(Default::default, |b| {
@@ -91,8 +95,19 @@ fn csv(view: &UsageView) -> String {
         // Empty for a model that ran on this computer.
         match &row.list_cost {
             Some(cost) => {
-                let usd = cost.nano_usd.as_deref().map(usd).unwrap_or_default();
+                let usd = cost.nano_usd.as_deref().map(billionths).unwrap_or_default();
                 let _ = write!(out, ",{usd},{},{}", cost.at_least, cost.unpriced);
+            }
+            None => out.push_str(",,,"),
+        }
+        match &row.cloud_energy {
+            Some(energy) if energy.estimated > 0 => {
+                let low = billionths(&energy.low_nanowatt_hours);
+                let high = billionths(&energy.high_nanowatt_hours);
+                let _ = write!(out, ",{low},{high},{}", energy.left_out);
+            }
+            Some(energy) => {
+                let _ = write!(out, ",,,{}", energy.left_out);
             }
             None => out.push_str(",,,"),
         }
@@ -101,12 +116,17 @@ fn csv(view: &UsageView) -> String {
     out
 }
 
-fn json(view: &UsageView, now_ms: i64) -> Result<String, ServiceError> {
+fn json(
+    view: &UsageView,
+    assumptions: &[EnergyAssumption],
+    now_ms: i64,
+) -> Result<String, ServiceError> {
     serde_json::to_string_pretty(&serde_json::json!({
         "format": "tokenmeter-usage",
         "version": 1,
         "exportedAt": utc(now_ms),
-        "note": "A null count is unknown. unknownEvents counts requests that did not report it. listCost is an estimate at published API list prices, not a bill. It is null for models that ran on this computer.",
+        "note": "A null count is unknown. unknownEvents counts requests that did not report it. listCost is an estimate at published API list prices, not a bill. It is null for models that ran on this computer. cloudEnergy is not measured. It follows energyAssumptions, which the user entered in watt-hours per 1,000 tokens.",
+        "energyAssumptions": assumptions,
         "usage": view,
     }))
     .map_err(|_| ServiceError::Storage)
@@ -117,11 +137,12 @@ pub(crate) fn write(
     directory: &Path,
     format: ExportFormat,
     view: &UsageView,
+    assumptions: &[EnergyAssumption],
     now_ms: i64,
 ) -> Result<String, ServiceError> {
     let (content, extension) = match format {
         ExportFormat::Csv => (csv(view), "csv"),
-        ExportFormat::Json => (json(view, now_ms)?, "json"),
+        ExportFormat::Json => (json(view, assumptions, now_ms)?, "json"),
     };
     let stamp = utc(now_ms).replace([':', 'Z'], "").replace('T', "-");
     for attempt in 1..=20 {

@@ -2,6 +2,7 @@
 use std::collections::BTreeMap;
 
 use super::{UsageSummary, scan_event};
+use crate::energy::{CloudAssumption, CloudEnergy, CloudEstimator, CloudTotals};
 use crate::pricing::ListCost;
 use crate::storage::{Store, StoreError};
 use crate::usage::TokenCounts;
@@ -21,6 +22,8 @@ pub struct UsageGroup {
     /// What the included events would cost through the API. `None` when they ran
     /// on this computer.
     pub list_cost: Option<ListCost>,
+    /// `None` when they ran on this computer, or without any assumption.
+    pub cloud_energy: Option<CloudEnergy>,
 }
 
 /// The first and last of 2 to `MAX_BUCKETS + 1` strictly increasing boundaries.
@@ -44,8 +47,10 @@ impl Store {
         scope: Uuid,
         host: Uuid,
         boundaries: &[i64],
+        cloud: &[CloudAssumption],
     ) -> Result<Vec<UsageGroup>, StoreError> {
         let (first, last) = check_boundaries(boundaries)?;
+        let cloud = CloudEstimator::new(&self.conn, cloud)?;
         let mut statement = self.conn.prepare_cached(
             "SELECT quality,unresolved_overlap,outcome,input_total,output_total,cache_read,cache_write,
                     reasoning,normalized_total,event_at_ms,display_name,account_scopes.provider_id,
@@ -56,15 +61,20 @@ impl Store {
         )?;
         let mut rows =
             statement.query(params![scope.to_string(), host.to_string(), first, last])?;
-        let mut groups = BTreeMap::<(Option<usize>, Option<String>), (UsageSummary, _)>::new();
+        let mut groups = BTreeMap::<(Option<usize>, Option<String>), (UsageSummary, _, _)>::new();
         while let Some(row) = rows.next()? {
             let at: Option<i64> = row.get(9)?;
             let bucket = at.map(|at| boundaries.partition_point(|&edge| edge <= at) - 1);
             let model: Option<String> = row.get(10)?;
             let provider: String = row.get(11)?;
-            let (summary, cost) = groups
-                .entry((bucket, model.clone()))
-                .or_insert_with(|| (UsageSummary::default(), ListCost::new(&provider)));
+            let (summary, cost, energy) =
+                groups.entry((bucket, model.clone())).or_insert_with(|| {
+                    // Only cloud providers have a price list. Energy on this
+                    // computer is measured, so it is never estimated as well.
+                    let cost = ListCost::new(&provider);
+                    let energy = cost.as_ref().and_then(|_| cloud.totals());
+                    (UsageSummary::default(), cost, energy)
+                });
             let included = scan_event(row, summary)?;
             if let (true, Some(cost)) = (included, cost) {
                 let counts = TokenCounts {
@@ -78,16 +88,22 @@ impl Store {
                     ..Default::default()
                 };
                 cost.add(&provider, model.as_deref(), &counts);
+                if let Some(energy) = energy {
+                    cloud.add(energy, model.as_deref(), at, &counts);
+                }
             }
         }
         Ok(groups
             .into_iter()
-            .map(|((bucket, model), (summary, list_cost))| UsageGroup {
-                model,
-                bucket,
-                summary,
-                list_cost,
-            })
+            .map(
+                |((bucket, model), (summary, list_cost, energy))| UsageGroup {
+                    model,
+                    bucket,
+                    summary,
+                    list_cost,
+                    cloud_energy: energy.map(CloudTotals::finish),
+                },
+            )
             .collect())
     }
 }

@@ -105,6 +105,22 @@ pub struct Subscription {
     pub price_per_month: String,
 }
 
+/// Energy that the user assumes for cloud models, as they typed it. All amounts
+/// are plain decimals in watt-hours per 1,000 tokens.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EnergyAssumption {
+    /// None applies to every cloud model without an entry of its own.
+    pub model: Option<String>,
+    pub output_low: String,
+    pub output_high: String,
+    /// For input that was not read from a cache.
+    pub input_low: String,
+    pub input_high: String,
+    /// Where the numbers come from, in the user's words.
+    pub source: String,
+}
+
 /// The user's own choices and amounts. Everything is off or empty at first.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -115,6 +131,8 @@ pub struct Preferences {
     pub alert_percent: Option<u8>,
     #[serde(default)]
     pub subscriptions: Vec<Subscription>,
+    #[serde(default)]
+    pub energy_assumptions: Vec<EnergyAssumption>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]

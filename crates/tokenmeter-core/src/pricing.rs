@@ -172,7 +172,7 @@ fn listed(provider_key: &str) -> Option<&'static [Listed]> {
 }
 
 /// Drop a snapshot date: `-20251001` or `-2026-03-05`.
-fn undated(model: &str) -> &str {
+pub(crate) fn undated(model: &str) -> &str {
     for pattern in ["-dddddddd", "-dddd-dd-dd"] {
         let Some(start) = model.len().checked_sub(pattern.len()) else {
             continue;

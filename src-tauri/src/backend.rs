@@ -383,13 +383,16 @@ mod tests {
         assert!(root.join(name.unwrap().as_str().unwrap()).is_file());
         assert_eq!(call("set_paused", json!({"paused": true})), Ok(Value::Null));
         assert_eq!(call("get_overview", json!({})).unwrap()["paused"], true);
-        let off = json!({"runInBackground": false, "alertPercent": null, "subscriptions": []});
+        let off = json!({"runInBackground": false, "alertPercent": null, "subscriptions": [],
+            "energyAssumptions": []});
         assert_eq!(call("get_preferences", json!({})), Ok(off));
         let change =
             |preferences: Value| call("set_preferences", json!({"preferences": preferences}));
         let plan = |price: &str| {
             json!({"runInBackground": true, "alertPercent": 90, "subscriptions":
-                [{"name": "Synthetic", "currency": "EUR", "pricePerMonth": price}]})
+                [{"name": "Synthetic", "currency": "EUR", "pricePerMonth": price}],
+                "energyAssumptions": [{"model": null, "outputLow": "0.5", "outputHigh": "1",
+                    "inputLow": "0", "inputHigh": "0", "source": "Synthetic"}]})
         };
         let on = plan("20.50");
         assert_eq!(change(on.clone()), Ok(Value::Null));

@@ -14,7 +14,7 @@
 | Item | Place |
 | --- | --- |
 | Usage, energy and rates | `tokenmeter.sqlite` in the application data folder |
-| Choices, subscription amounts, source identifiers, gateway ports, counts of skipped lines and which allowance windows have already alerted | `profile.json` in the same folder |
+| Choices, subscription amounts, cloud energy assumptions, source identifiers, gateway ports, counts of skipped lines and which allowance windows have already alerted | `profile.json` in the same folder |
 | Claude Code quota callbacks | a separate private folder for each opt-in |
 | Codex limits | memory only |
 | Identity key | Windows Credential Manager (this computer only), macOS Keychain or Linux Secret Service |
@@ -56,7 +56,7 @@ The desktop uses `notify-rust` 4.19.1 for notifications (`tauri-winrt-notificati
 
 The overview shows tokens and requests for the last 7, 30 or 90 local days, by day and by model, next to the allowances that Claude Code and Codex report and measured energy. Each of these stays separate. Unreported counts appear as a dash with the number of requests affected. Each sensor has its own total and chart. Every chart can be read with the keyboard and as a table. The four source colors passed an automated check for contrast and color blindness on the window's background.
 
-The cloud rate is stored and editable but changes no result yet, because TokenMeter has no published energy figure for cloud models.
+The cloud rate prices only the energy that the user assumes for cloud models. It never changes local results.
 
 ## Costs
 
@@ -67,7 +67,7 @@ The overview shows four figures next to each other and never adds them:
 | Subscriptions | Monthly amounts that the user types in, added up per currency. TokenMeter cannot see a bill. |
 | The same tokens at API prices | An estimate for recorded Claude Code and Codex requests at published list prices, in US dollars. |
 | Electricity on this computer | Measured energy at the user's local rate. |
-| Electricity of cloud models | Unavailable until there is a published figure or a labelled assumption. |
+| Electricity of cloud models | A range by the user's own assumption and cloud rate, marked as such. Unavailable without an assumption. See the [method](ENERGY_METHODOLOGY.md#cloud-energy-in-the-current-version). |
 
 The list prices are part of the program (`crates/tokenmeter-core/src/pricing.rs`). They were read on 2026-12-30 from the official pages of [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing) and [OpenAI](https://developers.openai.com/api/docs/pricing), and the window shows that date. TokenMeter does not download prices. All recorded requests use these prices, also those from before a price change.
 
@@ -81,12 +81,12 @@ The list prices are part of the program (`crates/tokenmeter-core/src/pricing.rs`
 
 ## Evidence
 
-Eighteen tests drive the whole service against synthetic logs, a synthetic runtime, a synthetic Codex and an in-memory credential store. They cover each statement above that concerns consent, pause, restart, archiving, replacement, a locked or lost key, a second copy, deletion, prices, subscriptions and exports, and they check that prompt, reply, path, key and token markers are absent from every file written. Eighteen deliberate breakages were tried. One of them, which let a copy that does not collect answer the request to show the window, was missed at first; that check has been added.
+Nineteen tests drive the whole service against synthetic logs, a synthetic runtime, a synthetic Codex and an in-memory credential store. They cover each statement above that concerns consent, pause, restart, archiving, replacement, a locked or lost key, a second copy, deletion, prices, subscriptions, cloud energy and exports, and they check that prompt, reply, path, key and token markers are absent from every file written. Eighteen deliberate breakages were tried. One of them, which let a copy that does not collect answer the request to show the window, was missed at first; that check has been added.
 
-The price calculation has its own tests, including Anthropic's published example and requests exactly at and just above each size limit. Ten deliberate breakages of it were all noticed. No estimate has been compared with a real API invoice.
+The price calculation has its own tests, including Anthropic's published example and requests exactly at and just above each size limit. Ten deliberate breakages of it were all noticed. So were eleven in the cloud energy calculation. No estimate has been compared with a real API invoice.
 
 CI also writes, replaces and deletes one synthetic entry in the real credential store on Windows and macOS. The Linux Secret Service has not been tested, because the runner has none. No real log folder has been read by this service.
 
-Two tests drive the commands through the real permission system. They show that each command is refused for another window and for a remote page, and that unknown sources and values are rejected. Twenty-nine tests drive the window with synthetic replies. On Windows, a development build was started with every source off: the first screen appeared, an unknown source was refused, no database was created and the window closed normally. That run used no real source.
+Two tests drive the commands through the real permission system. They show that each command is refused for another window and for a remote page, and that unknown sources and values are rejected. Thirty-one tests drive the window with synthetic replies. On Windows, a development build was started with every source off: the first screen appeared, an unknown source was refused, no database was created and the window closed normally. That run used no real source.
 
 A second Windows build with its own name, a key store in memory and a synthetic Codex was driven through the background functions on 2026-12-30. Windows accepted a test notification and one alert. The window was hidden after closing, and the hidden application used 0.1 to 0.3 seconds of processor time in 15 seconds, including the web view. A second start ended by itself within half a second and brought the first window to the front. With the setting off, closing ended the application. Whether a notification appears on screen, how the tray menu looks and everything on macOS and Linux still need a person to check them.

@@ -15,10 +15,12 @@ use serde::Serialize;
 use tokenmeter_claude::collector;
 use tokenmeter_codex::limits::{self, CodexSearch, LimitWindow, LimitsError};
 use tokenmeter_core::energy::{
-    Currency, ElectricityRate, RateRepository, RateSeries, RateSource, TaxTreatment,
+    CloudAssumption, Currency, ElectricityRate, RateRepository, RateSeries, RateSource,
+    TaxTreatment,
 };
 use tokenmeter_core::pricing::PRICES_CHECKED_ON;
 use tokenmeter_core::storage::{Store, StoreError, scoped_identity};
+use tokenmeter_core::usage::RegistryLabel;
 use tokenmeter_core::usage_store::{ModelSelection, TimeSelection, UsageQuery};
 use tokenmeter_gateway::{AccessToken, Gateway, GatewayConfig, ObservedRequest, store_requests};
 use tokenmeter_telemetry::{Meter, Reading, Telemetry};
@@ -29,8 +31,8 @@ use crate::allowance::{self, AllowanceWindow};
 use crate::export::{self, ExportFormat};
 use crate::logs::{LogImporter, Step};
 use crate::profile::{
-    GatewaySettings, Preferences, Profile, SourceName, SourceSettings, Subscription, database, hex,
-    is_locked, lock_directory, private_directory, private_file,
+    EnergyAssumption, GatewaySettings, Preferences, Profile, SourceName, SourceSettings,
+    Subscription, database, hex, is_locked, lock_directory, private_directory, private_file,
 };
 use crate::secrets::{SecretStore, SecretUnavailable};
 use crate::view::{
@@ -55,6 +57,9 @@ const LIMITS_FRESH_MS: i64 = 15 * 60 * 1000;
 /// Alerts that the desktop has not shown yet.
 const MAX_ALERTS: usize = 16;
 const MAX_SUBSCRIPTIONS: usize = 20;
+const MAX_ASSUMPTIONS: usize = 50;
+/// Far above any published estimate. It keeps a mistyped number from passing.
+const MAX_WH_PER_THOUSAND: i64 = 1_000;
 const SHOW_FILE: &str = "show-window";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -997,6 +1002,7 @@ impl Service {
         if (preferences.alert_percent).is_some_and(|p| !(1..=100).contains(&p))
             || preferences.subscriptions.len() > MAX_SUBSCRIPTIONS
             || !preferences.subscriptions.iter().all(is_valid_subscription)
+            || cloud_assumptions(&preferences.energy_assumptions).is_none()
         {
             return Err(ServiceError::InvalidInput);
         }
@@ -1196,12 +1202,14 @@ impl Service {
         state.readable()?;
         let mut rows = Vec::new();
         if let (Some(profile), Some(store)) = (&state.profile, &state.store) {
+            let cloud = cloud_assumptions(&profile.preferences.energy_assumptions)
+                .ok_or(ServiceError::Profile)?;
             for name in SourceName::USAGE {
                 let Some(settings) = profile.sources.get(&name) else {
                     continue;
                 };
                 let groups = store
-                    .usage_breakdown(settings.scope, profile.host, boundaries)
+                    .usage_breakdown(settings.scope, profile.host, boundaries, &cloud)
                     .map_err(|error| match error {
                         StoreError::Invalid => ServiceError::InvalidInput,
                         other => other.into(),
@@ -1342,7 +1350,8 @@ impl Service {
             .as_deref()
             .ok_or(ServiceError::Export)?;
         let view = self.usage(boundaries)?;
-        export::write(directory, format, &view, now_ms())
+        let assumptions = self.preferences().energy_assumptions;
+        export::write(directory, format, &view, &assumptions, now_ms())
     }
 
     /// Permanently delete one source's recorded history. Logs that were already
@@ -1402,12 +1411,42 @@ impl Drop for Service {
 }
 
 /// Exact decimal price to millionths.
+/// Fit to show as one line.
+fn is_label(text: &str, longest: usize) -> bool {
+    (1..=longest).contains(&text.chars().count())
+        && text.trim() == text
+        && !text.chars().any(char::is_control)
+}
+
+/// The assumptions as numbers, or None if one of them makes no sense.
+fn cloud_assumptions(entries: &[EnergyAssumption]) -> Option<Vec<CloudAssumption>> {
+    let range = |low: &str, high: &str| {
+        let (low, high) = (parse_micros(low)?, parse_micros(high)?);
+        (low <= high && high <= MAX_WH_PER_THOUSAND * 1_000_000).then_some((low, high))
+    };
+    let mut models = BTreeSet::new();
+    let mut list = Vec::new();
+    for entry in entries {
+        let named = (entry.model.as_ref()).is_none_or(|m| RegistryLabel::new(m).is_ok());
+        let new = models.insert(&entry.model);
+        let output_nwh = range(&entry.output_low, &entry.output_high)?;
+        let input_nwh = range(&entry.input_low, &entry.input_high)?;
+        // A range that ends at zero would say that a model needs no energy.
+        if !named || !new || !is_label(&entry.source, 120) || output_nwh.1 == 0 {
+            return None;
+        }
+        list.push(CloudAssumption {
+            model: entry.model.clone(),
+            output_nwh,
+            input_nwh,
+        });
+    }
+    (list.len() <= MAX_ASSUMPTIONS).then_some(list)
+}
+
 /// A name fit to show, a known currency and an amount in plain decimals.
 fn is_valid_subscription(subscription: &Subscription) -> bool {
-    let name = &subscription.name;
-    (1..=40).contains(&name.chars().count())
-        && name.trim() == name
-        && !name.chars().any(char::is_control)
+    is_label(&subscription.name, 40)
         && subscription.currency.parse::<Currency>().is_ok()
         && parse_micros(&subscription.price_per_month).is_some()
 }

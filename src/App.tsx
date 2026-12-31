@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { CloudEnergy } from './components/CloudEnergy';
 import { Overview } from './components/Overview';
 import { Rates } from './components/Rates';
 import { Settings } from './components/Settings';
@@ -20,6 +21,10 @@ const explain = (error: unknown) => error instanceof DesktopError && error.probl
   ? problemText[error.problem]
   : 'TokenMeter could not read its data. Try again.';
 const starting = (error: unknown) => error instanceof DesktopError && error.problem === 'notRunning';
+
+/** Names to choose from. Only cloud models have a list cost. */
+const cloudModels = (usage: Usage) =>
+  [...new Set(usage.rows.flatMap(row => row.listCost && row.model ? [row.model] : []))].sort();
 
 async function load(days: number): Promise<Data> {
   const boundaries = dayBoundaries(days);
@@ -126,6 +131,7 @@ function Desktop() {
     {data && view === 'rates' && <>
       <Subscriptions preferences={data.preferences} act={act} />
       <Rates rates={data.rates} act={act} />
+      <CloudEnergy preferences={data.preferences} models={cloudModels(data.usage)} act={act} />
     </>}
     {data && view === 'settings' && <Settings preferences={data.preferences} target={status?.buildTarget ?? ''} act={act} />}
     {status && <footer>TokenMeter {status.version}, {status.buildTarget}</footer>}

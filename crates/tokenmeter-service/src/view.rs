@@ -1,6 +1,7 @@
 //! What the desktop window receives. Counts travel as decimal strings, because
 //! JavaScript numbers are not exact at every size. Unknown is never zero.
 use serde::{Deserialize, Serialize};
+use tokenmeter_core::energy::CloudEnergy;
 use tokenmeter_core::pricing::ListCost;
 use tokenmeter_core::usage_store::{MetricTotal, UsageGroup};
 
@@ -150,6 +151,47 @@ impl From<&ListCost> for ListCostView {
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct CostRangeView {
+    pub currency: String,
+    pub low_micros: String,
+    pub high_micros: String,
+}
+
+/// Energy of cloud requests by the user's own assumption. Never a measurement.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudEnergyView {
+    /// Billionths of a watt-hour.
+    pub low_nanowatt_hours: String,
+    pub high_nanowatt_hours: String,
+    pub estimated: usize,
+    pub left_out: usize,
+    /// At the user's cloud rate. The provider pays for this energy.
+    pub costs: Vec<CostRangeView>,
+    pub without_rate: usize,
+}
+
+impl From<&CloudEnergy> for CloudEnergyView {
+    fn from(energy: &CloudEnergy) -> Self {
+        Self {
+            low_nanowatt_hours: energy.low_nwh.to_string(),
+            high_nanowatt_hours: energy.high_nwh.to_string(),
+            estimated: energy.estimated,
+            left_out: energy.left_out,
+            costs: (energy.costs.iter())
+                .map(|cost| CostRangeView {
+                    currency: cost.currency.code().to_owned(),
+                    low_micros: cost.low_micros.to_string(),
+                    high_micros: cost.high_micros.to_string(),
+                })
+                .collect(),
+            without_rate: energy.without_rate,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct UsageRow {
     pub source: SourceName,
     pub model: Option<String>,
@@ -167,6 +209,8 @@ pub struct UsageRow {
     pub total: TotalView,
     /// None when the model ran on this computer.
     pub list_cost: Option<ListCostView>,
+    /// None when the model ran on this computer, or without any assumption.
+    pub cloud_energy: Option<CloudEnergyView>,
 }
 
 impl UsageRow {
@@ -186,6 +230,7 @@ impl UsageRow {
             reasoning: (&summary.reasoning).into(),
             total: (&summary.total).into(),
             list_cost: group.list_cost.as_ref().map(Into::into),
+            cloud_energy: group.cloud_energy.as_ref().map(Into::into),
         }
     }
 }

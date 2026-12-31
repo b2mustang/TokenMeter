@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import type { Energy, Subscription, Usage, UsageRow } from '../lib/desktop';
-import { addCosts, day, groupBy, listPrice, money, parseMicros, plural, sensorLabels, wattHours } from '../lib/format';
+import { addCloudEnergy, addCosts, day, groupBy, listPrice, money, parseMicros, plural, range, sensorLabels, wattHours } from '../lib/format';
 
 function Cost({ label, value, children }: { label: string; value: string; children: ReactNode }) {
   return <div className="allowance"><dt>{label}</dt><dd><strong>{value}</strong>{children}</dd></div>;
@@ -21,6 +21,10 @@ export function Costs({ usage, rows, energy, subscriptions, onRates }: {
     unpriced: list.reduce((n, e) => n + e.unpricedMicrowattHours, 0n),
   }));
   const local = sensors.filter(s => s.costs.length);
+  const cloud = addCloudEnergy(rows.map(row => row.cloudEnergy));
+  const cloudEnergy = cloud !== null && cloud.estimated > 0
+    ? range(wattHours(cloud.lowNanowattHours / 1000n), wattHours(cloud.highNanowattHours / 1000n)) : null;
+  const cloudCosts = cloud?.costs.map(c => range(money(c.lowMicros, c.currency), money(c.highMicros, c.currency))) ?? [];
   return <section className="card" aria-labelledby="costs-heading">
     <h2 id="costs-heading">Costs</h2>
     <dl className="allowances costs">
@@ -41,8 +45,14 @@ export function Costs({ usage, rows, energy, subscriptions, onRates }: {
         {local.length === 1 && <small>{local[0].label} in {plural(days, 'day')}, at your local rate</small>}
         {local.length > 0 && sensors.filter(s => s.unpriced > 0n).map((s, index) => <small key={index}>{s.label}, {wattHours(s.unpriced)} without a rate</small>)}
       </Cost>
-      <Cost label="Electricity of cloud models" value="Unavailable">
-        <small>TokenMeter knows of no published figure for these models</small>
+      <Cost label="Electricity of cloud models" value={cloudCosts.join(' + ') || cloudEnergy || 'Unavailable'}>
+        {cloudCosts.length > 0 && <small>{cloudEnergy} at your cloud rate</small>}
+        {cloudEnergy
+          ? <small>By your own assumption, not measured. The provider pays this, not you.</small>
+          : <small>TokenMeter includes no energy figures for cloud models</small>}
+        {cloudEnergy !== null && cloud!.leftOut > 0 && <small>{plural(cloud!.leftOut, 'request')} left out, because no assumption or count is known</small>}
+        {cloudEnergy !== null && cloud!.withoutRate > 0 && <small>{plural(cloud!.withoutRate, 'request')} without a cloud rate</small>}
+        <button type="button" className="quiet" onClick={onRates}>{cloudEnergy ? 'Change' : 'Enter an assumption'}</button>
       </Cost>
     </dl>
     <p className="note">These figures measure different things, so TokenMeter does not add them together.{api !== null && ` The API estimate is not a bill. It uses the standard list prices of Anthropic and OpenAI in US dollars, checked on ${day(new Date(`${usage.pricesCheckedOn}T00:00:00`).getTime(), true)}. It leaves out fast mode, tool fees, discounts and taxes, which the records do not show.`}</p>

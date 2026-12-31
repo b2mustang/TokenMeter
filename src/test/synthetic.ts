@@ -52,6 +52,7 @@ function row(source: string, model: string | null, bucket: number | null, reques
     listCost: source === 'ollama' ? null : {
       nanoUsd: String(input * 2_000 + output * 10_000), priced: requests, atLeast: source === 'codexHistory' ? 2 : 0, unpriced: 0,
     },
+    cloudEnergy: null as object | null,
   };
 }
 
@@ -79,5 +80,6 @@ export const rates = [
 export const preferences = {
   runInBackground: false, alertPercent: null as number | null,
   subscriptions: [{ name: 'Synthetic plan', currency: 'USD', pricePerMonth: '20.50' }],
+  energyAssumptions: [] as object[],
 };
 export const status = { appName: 'TokenMeter', version: '0.0.0-test', buildTarget: 'synthetic-target' };

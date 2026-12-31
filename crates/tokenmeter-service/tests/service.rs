@@ -608,7 +608,7 @@ fn alerts_need_a_choice_and_a_current_reading_and_survive_a_restart() {
         service.set_preferences(&Preferences {
             run_in_background: true,
             alert_percent,
-            subscriptions: Vec::new(),
+            ..Preferences::default()
         })
     };
     for invalid in [0, 101] {
@@ -784,7 +784,7 @@ fn exports_match_the_window_and_never_replace_a_file() {
     assert_eq!(lines.len(), 2);
     let columns = |line: &str| line.split(',').count();
     assert_eq!(columns(lines[0]), columns(lines[1]));
-    let expected = "2026-01-02T00:00:00Z,2026-01-03T00:00:00Z,claudeHistory,synthetic-claude,1,0,0,200,0,5,0,60,0,40,0,,1,205,0,,0,1";
+    let expected = "2026-01-02T00:00:00Z,2026-01-03T00:00:00Z,claudeHistory,synthetic-claude,1,0,0,200,0,5,0,60,0,40,0,,1,205,0,,0,1,,,";
     assert_eq!(lines[1], expected);
     let json: Value = serde_json::from_str(&read(&names[2])).unwrap();
     assert_eq!(json["usage"]["rows"][0]["output"]["known"], "5");
@@ -820,7 +820,103 @@ fn a_listed_model_shows_what_its_requests_would_cost_through_the_api() {
     assert_eq!((cost.priced, cost.at_least, cost.unpriced), (1, 0, 0));
     let name = service.export(ExportFormat::Csv, &ALL_TIME).unwrap();
     let csv = fs::read_to_string(rig.root.join("exports").join(name)).unwrap();
-    assert!(csv.lines().nth(1).unwrap().ends_with(",0.000188500,0,0"));
+    assert!(csv.lines().nth(1).unwrap().ends_with(",0.000188500,0,0,,,"));
+}
+
+#[test]
+fn cloud_energy_follows_the_users_assumption_and_cloud_rate_only() {
+    let rig = Rig::new();
+    let (claude, codex) = (SourceName::ClaudeHistory, SourceName::CodexHistory);
+    append(&rig.claude(), &[claude_line("msg_a", 1_000)]);
+    append(&rig.codex(), &[codex_line("resp_a")]);
+    let service = rig.start();
+    service.set_enabled(claude, true).unwrap();
+    service.set_enabled(codex, true).unwrap();
+    wait_for("imports", || {
+        requests(&service, claude) == 1 && requests(&service, codex) == 1
+    });
+    let row = |name| {
+        let usage = service.usage(&ALL_TIME).unwrap();
+        let row = usage.rows.into_iter().find(|r| r.source == name);
+        row.unwrap().cloud_energy
+    };
+    // TokenMeter has no figure of its own.
+    assert!(row(claude).is_none());
+    let entry = |model: Option<&str>, output: (&str, &str), input: (&str, &str)| EnergyAssumption {
+        model: model.map(str::to_owned),
+        output_low: output.0.into(),
+        output_high: output.1.into(),
+        input_low: input.0.into(),
+        input_high: input.1.into(),
+        source: "Synthetic source".into(),
+    };
+    let save = |energy_assumptions| {
+        service.set_preferences(&Preferences {
+            energy_assumptions,
+            ..Preferences::default()
+        })
+    };
+    let good = entry(Some("synthetic-claude"), ("0.5", "1.5"), ("0", "0.1"));
+    for bad in [
+        entry(None, ("2", "1"), ("0", "0")),
+        entry(None, ("0", "0"), ("0", "0")),
+        entry(None, ("1", "1000.000001"), ("0", "0")),
+        entry(None, ("1", "x"), ("0", "0")),
+        entry(None, ("1", "2"), ("", "0")),
+        entry(Some("not a model"), ("1", "2"), ("0", "0")),
+        entry(Some("synthetic-claude"), ("1", "2"), ("0", "0")),
+        EnergyAssumption {
+            source: " ".into(),
+            ..entry(None, ("1", "2"), ("0", "0"))
+        },
+    ] {
+        let refused = save(vec![good.clone(), bad.clone()]);
+        assert_eq!(refused, Err(ServiceError::InvalidInput), "{bad:?}");
+    }
+    save(vec![good]).unwrap();
+    let energy = row(claude).unwrap();
+    // 1,000 output tokens, and 140 input tokens that were not cached.
+    assert_eq!(energy.low_nanowatt_hours, "500000000");
+    assert_eq!(energy.high_nanowatt_hours, "1514000000");
+    assert_eq!((energy.estimated, energy.without_rate), (1, 1));
+    assert!(energy.costs.is_empty());
+    let other = row(codex).unwrap();
+    assert_eq!((other.estimated, other.left_out), (0, 1));
+
+    let rate = |series, price: &str| RateInput {
+        series,
+        currency: "USD".into(),
+        price_per_kwh: price.into(),
+        taxes: TaxName::Unknown,
+        from_ms: Some(0),
+    };
+    // The local rate never prices energy at a provider.
+    service.set_rate(&rate(RateSeriesName::Local, "9")).unwrap();
+    assert!(row(claude).unwrap().costs.is_empty());
+    service
+        .set_rate(&rate(RateSeriesName::Cloud, "0.08"))
+        .unwrap();
+    let energy = row(claude).unwrap();
+    let costs: Vec<_> = (energy.costs.iter())
+        .map(|c| (&*c.currency, &*c.low_micros, &*c.high_micros))
+        .collect();
+    // 0.5 and 1.514 Wh at 0.08 per kWh, to the nearest millionth.
+    assert_eq!(
+        (energy.without_rate, costs),
+        (0, vec![("USD", "40", "121")])
+    );
+
+    let read = |format| {
+        let name = service.export(format, &ALL_TIME).unwrap();
+        fs::read_to_string(rig.root.join("exports").join(name)).unwrap()
+    };
+    let csv = read(ExportFormat::Csv);
+    let ends: Vec<_> = (csv.lines().skip(1))
+        .map(|line| line.rsplitn(4, ',').take(3).collect::<Vec<_>>())
+        .collect();
+    assert_eq!(ends, [["0", "1.514000000", "0.500000000"], ["1", "", ""]]);
+    let json: Value = serde_json::from_str(&read(ExportFormat::Json)).unwrap();
+    assert_eq!(json["energyAssumptions"][0]["source"], "Synthetic source");
 }
 
 #[test]

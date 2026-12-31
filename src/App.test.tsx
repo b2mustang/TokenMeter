@@ -3,7 +3,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { ticks } from './components/ColumnChart';
-import { addCosts, addTotals, dayBoundaries, duration, listPrice, parseMicros, windowLabel } from './lib/format';
+import { addCloudEnergy, addCosts, addTotals, dayBoundaries, duration, listPrice, parseMicros, windowLabel } from './lib/format';
 import { whole } from './lib/shape';
 import * as synthetic from './test/synthetic';
 
@@ -158,6 +158,30 @@ describe('overview', () => {
     expect(price(/synthetic-local/).textContent).toBe('–');
   });
 
+  it('shows assumed cloud energy as a range and says that it is assumed', async () => {
+    const energy = (low: string, high: string, costs: object[], more = {}) => ({
+      lowNanowattHours: low, highNanowattHours: high, estimated: 1, leftOut: 0, withoutRate: 0, costs, ...more,
+    });
+    let costs = [{ currency: 'USD', lowMicros: '40000', highMicros: '120000' }];
+    service({
+      get_usage: ({ boundaries }) => {
+        const reply = synthetic.usage(boundaries);
+        return { ...reply, rows: [
+          { ...reply.rows[0], cloudEnergy: energy('500000000000', '1500000000000', costs, { leftOut: 2 }) },
+          { ...reply.rows[1], cloudEnergy: energy('1000000000', '1000000000', costs, { withoutRate: 1 }) },
+        ] };
+      },
+    });
+    render(<App />);
+    const figure = async () => (await screen.findByText('Electricity of cloud models')).parentElement!.textContent;
+    expect(await figure()).toMatch(/\$0\.08 to \$0\.24501 Wh to 1\.5 kWh at your cloud rate/);
+    expect(await figure()).toMatch(/by your own assumption, not measured.*2 requests left out.*1 request without a cloud rate/i);
+    cleanup();
+    costs = [];
+    render(<App />);
+    expect(await figure()).toMatch(/models501 Wh to 1\.5 kWhBy your own/);
+  });
+
   it('never presents a missing cost as free', async () => {
     service({
       get_usage: ({ boundaries }) => {
@@ -285,9 +309,43 @@ describe('subscriptions', () => {
     click('Remove Synthetic plan');
     await waitFor(() => expect(screen.queryByText('Synthetic plan')).toBeNull());
     expect(stored).toEqual({
-      runInBackground: true, alertPercent: 80,
+      ...synthetic.preferences, runInBackground: true, alertPercent: 80,
       subscriptions: [{ name: 'Plan B', currency: 'EUR', pricePerMonth: '9.99' }],
     });
+  });
+});
+
+describe('cloud energy', () => {
+  it('replaces the entry of the same model and needs a source', async () => {
+    const other = { model: null, outputLow: '1', outputHigh: '2.50', inputLow: '0', inputHigh: '0', source: 'Synthetic paper' };
+    let stored = { ...synthetic.preferences, energyAssumptions: [other, { ...other, model: 'synthetic-large' }] as object[] };
+    service({
+      get_preferences: () => stored,
+      set_preferences: input => { stored = (input as unknown as { preferences: typeof stored }).preferences; return null; },
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Rates' }));
+    const card = screen.getByRole('region', { name: 'Cloud energy assumption' });
+    expect(within(card).getByText('All other cloud models').parentElement!.textContent).toBe(
+      'All other cloud models 1 to 2.5 Wh per 1,000 output tokensFrom: Synthetic paper');
+    // Models on this computer are measured, so they are not offered.
+    expect([...card.querySelectorAll('option')].map(o => o.value)).toEqual(['synthetic-code', 'synthetic-large']);
+    const type = (label: RegExp, value: string) => fireEvent.change(within(card).getByLabelText(label), { target: { value } });
+    type(/^Model/, 'synthetic-large');
+    type(/^Output, low/, '0,3');
+    type(/^Output, high/, '10');
+    type(/^Input, low/, '0.10');
+    expect((within(card).getByLabelText(/^Where/) as HTMLInputElement).required).toBe(true);
+    type(/^Where/, ' My reading ');
+    fireEvent.submit(card.querySelector('form')!);
+    await within(card).findByText('From: My reading');
+    expect(stored.energyAssumptions).toEqual([other, {
+      model: 'synthetic-large', outputLow: '0.3', outputHigh: '10', inputLow: '0.10', inputHigh: '0.10', source: 'My reading',
+    }]);
+    expect(card.textContent).toContain('0.3 to 10 Wh per 1,000 output tokens, 0.1 Wh per 1,000 input tokens');
+    click('Remove the assumption for all other cloud models');
+    await waitFor(() => expect(stored.energyAssumptions.length).toBe(1));
+    expect(stored.subscriptions).toEqual(synthetic.preferences.subscriptions);
   });
 });
 
@@ -298,6 +356,7 @@ describe('numbers', () => {
     expect(addCosts([])).toBeNull();
     expect(addCosts([null, null])).toBeNull();
     expect(addCosts([null, cost(null), cost(5n, 1), null, cost(6n)])).toEqual({ nanoUsd: 11n, priced: 3, atLeast: 1, unpriced: 6 });
+    expect(addCloudEnergy([null, null])).toBeNull();
     expect([null, cost(null), cost(0n), cost(1_500n), cost(2_345_000_000n, 1)].map(listPrice)).toEqual([null, null, '$0.00', '$0.000002', 'at least $2.35']);
   });
 

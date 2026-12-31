@@ -160,6 +160,6 @@ export function Overview({ overview, usage, energy, subscriptions, onSources, on
         format={wattHours} formatAxis={v => wattHours(BigInt(Math.round(v)))}
       />;
     })}
-    {sensors.length > 0 && <p className="note">Energy covers everything that used the component while TokenMeter was measuring, not only AI work. Cloud models are not included, because their energy use is not published.{sensors.length > 1 && ' These sensors can overlap, so do not add them together.'}</p>}
+    {sensors.length > 0 && <p className="note">Energy covers everything that used the component while TokenMeter was measuring, not only AI work. Cloud models are not included.{sensors.length > 1 && ' These sensors can overlap, so do not add them together.'}</p>}
   </>;
 }

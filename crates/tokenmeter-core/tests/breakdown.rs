@@ -1,4 +1,5 @@
 //! Synthetic events grouped by model and time.
+use tokenmeter_core::energy::CloudAssumption;
 use tokenmeter_core::pricing::ListCost;
 use tokenmeter_core::storage::{
     Coverage, Provider, ScopeKind, SourceKind, SourceRegistration, Store, StoreError,
@@ -68,7 +69,7 @@ fn events_group_by_model_and_half_open_bucket_and_undated_events_stay_visible() 
     })
     .unwrap();
     let groups: Vec<_> = db
-        .usage_breakdown(scope, host, &[100, 200, 300])
+        .usage_breakdown(scope, host, &[100, 200, 300], &[])
         .unwrap()
         .into_iter()
         .map(|g| (g.bucket, g.model, g.summary.output.known_sum.unwrap()))
@@ -85,18 +86,18 @@ fn events_group_by_model_and_half_open_bucket_and_undated_events_stay_visible() 
     );
     // No price is known for an invented model, so nothing is priced as zero.
     let costs: Vec<_> = db
-        .usage_breakdown(scope, host, &[100, 200, 300])
+        .usage_breakdown(scope, host, &[100, 200, 300], &[])
         .unwrap()
         .into_iter()
         .map(|g| g.list_cost.unwrap())
         .collect();
     assert!(costs.iter().all(|c| c.priced == 0 && c.unpriced > 0));
-    let other = db.usage_breakdown(Uuid::from_u128(8), host, &[0, 900]);
+    let other = db.usage_breakdown(Uuid::from_u128(8), host, &[0, 900], &[]);
     assert_eq!(other.unwrap(), []);
     let long: Vec<i64> = (0..=MAX_BUCKETS as i64 + 1).collect();
     for invalid in [&[][..], &[1], &[2, 1], &[1, 1], &long] {
         assert_eq!(
-            db.usage_breakdown(scope, host, invalid),
+            db.usage_breakdown(scope, host, invalid, &[]),
             Err(StoreError::Invalid)
         );
     }
@@ -160,9 +161,20 @@ fn each_request_is_priced_alone_and_only_when_it_counts() {
             observations,
         })
         .unwrap();
-        let groups = db.usage_breakdown(scope, host, &[100, 200]).unwrap();
+        let assumption = CloudAssumption {
+            model: None,
+            output_nwh: (1_000, 2_000),
+            input_nwh: (10, 10),
+        };
+        let groups = db
+            .usage_breakdown(scope, host, &[100, 200], &[assumption])
+            .unwrap();
         assert_eq!(groups.len(), 1);
-        groups[0].list_cost.clone()
+        let energy = groups[0].cloud_energy.as_ref();
+        let energy = energy.map(|e| (e.low_nwh, e.high_nwh, e.estimated, e.left_out));
+        let without = db.usage_breakdown(scope, host, &[100, 200], &[]).unwrap();
+        assert_eq!(without[0].cloud_energy, None);
+        (groups[0].list_cost.clone(), energy)
     };
     let claude = |input, output, total| ReportedUsage {
         input: Some(input),
@@ -182,7 +194,7 @@ fn each_request_is_priced_alone_and_only_when_it_counts() {
         claude(80_000, None, None),
         claude(80_000, Some(1_000), Some(1)),
     ];
-    let cost = fill(
+    let (cost, energy) = fill(
         1,
         Provider::ClaudeCode,
         "claude-haiku-5-5",
@@ -199,13 +211,17 @@ fn each_request_is_priced_alone_and_only_when_it_counts() {
             unpriced: 1,
         })
     );
+    // Written and new input counts, and input read from the cache does not.
+    let input = 2 * 83_000 * 10;
+    let expected = (input + 2_000_000, input + 4_000_000, 2, 1);
+    assert_eq!(energy, Some(expected));
     let codex = ReportedUsage {
         input: Some(1_000),
         cache_read: Some(100),
         output: Some(10),
         ..Default::default()
     };
-    let cost = fill(
+    let (cost, energy) = fill(
         2,
         Provider::Codex,
         "gpt-6.2-sol",
@@ -219,8 +235,9 @@ fn each_request_is_priced_alone_and_only_when_it_counts() {
         unpriced: 0,
     };
     assert_eq!(cost, Some(expected));
+    assert_eq!(energy, Some((9_000 + 10_000, 9_000 + 20_000, 1, 0)));
     // A model on this computer has no API price, whatever its name.
-    let local = fill(
+    let (local, energy) = fill(
         3,
         Provider::Ollama,
         "gpt-6.2-sol",
@@ -228,4 +245,5 @@ fn each_request_is_priced_alone_and_only_when_it_counts() {
         &[codex],
     );
     assert_eq!(local, None);
+    assert_eq!(energy, None);
 }

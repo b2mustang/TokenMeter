@@ -47,11 +47,16 @@ const overview = record({ problem: nullable(problem), paused: flag, sources: lis
 const total = record({ known: nullable(whole), unknownEvents: count });
 /** At published API list prices. Null for a model that ran on this computer. */
 const listCost = nullable(record({ nanoUsd: nullable(whole), priced: count, atLeast: count, unpriced: count }));
+/** By the user's own assumption. Null for a model on this computer, or without any assumption. */
+const cloudEnergy = nullable(record({
+  lowNanowattHours: whole, highNanowattHours: whole, estimated: count, leftOut: count,
+  costs: list(record({ currency: text, lowMicros: whole, highMicros: whole })), withoutRate: count,
+}));
 const usageRow = record({
   source: sourceName, model: nullable(text), bucket: nullable(count),
   requests: count, incomplete: count, excluded: count,
   input: total, output: total, cacheRead: total, cacheWrite: total, reasoning: total, total,
-  listCost,
+  listCost, cloudEnergy,
 });
 const usage = record({ boundaries: list(instant), pricesCheckedOn: text, rows: list(usageRow) });
 
@@ -68,7 +73,10 @@ const rates = list(record({
 }));
 
 const subscription = record({ name: text, currency: text, pricePerMonth: text });
-const preferences = record({ runInBackground: flag, alertPercent: nullable(count), subscriptions: list(subscription) });
+const energyAssumption = record({ model: nullable(text), outputLow: text, outputHigh: text, inputLow: text, inputHigh: text, source: text });
+const preferences = record({
+  runInBackground: flag, alertPercent: nullable(count), subscriptions: list(subscription), energyAssumptions: list(energyAssumption),
+});
 
 export type AppStatus = Shape<typeof appStatus>;
 export type SourceName = Shape<typeof sourceName>;
@@ -78,12 +86,14 @@ export type SourceView = Shape<typeof sourceView>;
 export type QuotaWindow = Shape<typeof quotaWindow>;
 export type Total = Shape<typeof total>;
 export type ListCost = Shape<typeof listCost>;
+export type CloudEnergy = Shape<typeof cloudEnergy>;
 export type UsageRow = Shape<typeof usageRow>;
 export type Usage = Shape<typeof usage>;
 export type Energy = Shape<typeof energy>[number];
 export type Rate = Shape<typeof rates>[number];
 export type Preferences = Shape<typeof preferences>;
 export type Subscription = Shape<typeof subscription>;
+export type EnergyAssumption = Shape<typeof energyAssumption>;
 export interface RateInput {
   series: Rate['series'];
   currency: string;

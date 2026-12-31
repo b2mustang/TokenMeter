@@ -9,7 +9,7 @@ const text = {
   },
   cloud: {
     title: 'Cloud electricity rate',
-    about: 'Your own assumption for data centers. No provider publishes energy per token, so TokenMeter shows no cloud energy or cost and does not use this rate yet. It never changes local results.',
+    about: 'Your own assumption for data centers. TokenMeter uses it only for energy that you assume below. It never changes local results, and it is not something you pay.',
   },
 };
 const taxes = { included: 'Taxes included', excluded: 'Taxes not included', unknown: 'Not sure' };

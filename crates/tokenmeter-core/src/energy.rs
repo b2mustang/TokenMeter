@@ -1,8 +1,11 @@
 //! Scoped sensor and price contracts. The reference arithmetic operates on a
 //! single sensor interval and a single currency.
+mod cloud;
 mod history;
 pub mod records;
 use crate::storage::{Store, StoreError};
+pub use cloud::{CloudAssumption, CloudCost, CloudEnergy};
+pub(crate) use cloud::{CloudEstimator, CloudTotals};
 pub use history::EnergyGroup;
 pub use iso_currency::Currency;
 use rusqlite::{OptionalExtension, params};
