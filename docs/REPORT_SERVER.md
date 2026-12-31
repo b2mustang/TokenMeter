@@ -18,7 +18,7 @@ After the installation the server does not run, and nothing in the firewall is c
 
 ### Windows
 
-1. Run `TokenMeter-Server_0.1.0_x64-setup.exe`. It needs an administrator.
+1. Run `TokenMeter-Server_0.1.0_x64-setup.exe`. It needs an administrator. With `/S` it shows no window. Exit code 2 then means that it failed, and the reason is in its standard output.
 2. Open PowerShell as administrator and set the server up. The address is the name or IP address by which the other computers reach this one:
 
    ```powershell

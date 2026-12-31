@@ -38,16 +38,23 @@ class Windows:
     pattern = "*.exe"
     admin = ()
 
+    def attempt(self, package):
+        """The exit code, and the reason that a silent installer prints."""
+        done = subprocess.run([package, "/S"], stdout=subprocess.PIPE, text=True, timeout=600)
+        print(f"Installer: exit code {done.returncode} {done.stdout}")
+        return done.returncode, done.stdout
+
     def install(self, package):
-        run(package, "/S")
+        code, reason = self.attempt(package)
+        expect(code == 0, f"The installation failed: {reason}")
 
     def refuse(self, package):
         """A folder that another account made before is not used."""
         self.data.mkdir()
         run("icacls", self.data, "/setowner", "*S-1-5-19")
-        refused = subprocess.run([package, "/S"], timeout=600).returncode
-        expect(refused == 2, f"The installer used a foreign folder: {refused}")
-        expect(not self.registered(), "A service is left")
+        code, reason = self.attempt(package)
+        expect(code == 2 and "belongs to another user" in reason, "The installer used a foreign folder")
+        expect(not self.registered() and not self.program.exists(), "The refused installation left something")
         run("icacls", self.data, "/setowner", "*S-1-5-32-544")
         self.data.rmdir()
 
@@ -63,7 +70,7 @@ class Windows:
         expect(f"NT SERVICE\\{self.name}" in settings, f"Another account: {settings}")
 
     def check_access(self):
-        script = (f"(Get-Acl -LiteralPath '{self.data}').Access | ForEach-Object {{ "
+        script = (f"[IO.Directory]::GetAccessControl('{self.data}').Access | ForEach-Object {{ "
                   "$_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value }; "
                   f"([Security.Principal.NTAccount]'NT SERVICE\\{self.name}')"
                   ".Translate([Security.Principal.SecurityIdentifier]).Value")

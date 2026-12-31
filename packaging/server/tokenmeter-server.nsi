@@ -40,12 +40,15 @@ VIAddVersionKey "LegalCopyright" ""
 Var Data
 Var Running
 Var New
+Var Output
 
 ; The exit code in $0. The output goes to the details, so nothing is hidden. A
 ; command can contain both other kinds of quotes.
 !macro Run command
-    nsExec::ExecToLog `${command}`
+    nsExec::ExecToStack /OEM `${command}`
     Pop $0
+    Pop $Output
+    DetailPrint $Output
 !macroend
 !define Run "!insertmacro Run"
 
@@ -80,13 +83,20 @@ FunctionEnd
 
 Function Failed
     Exch $1
-    ; A first installation leaves nothing behind. An update keeps what works.
+    StrCpy $2 $Output
+    ; A failed first installation leaves no service and no program. An update
+    ; keeps what works.
     ${If} $New == 1
         ${Run} '"$SYSDIR\sc.exe" delete ${SERVICE}'
         SetOutPath "$TEMP"
         !insertmacro RemoveFiles
     ${EndIf}
-    MessageBox MB_ICONSTOP "$1" /SD IDOK
+    ; A silent installation shows no window, so a script reads the reason here.
+    ${If} ${Silent}
+        System::Call 'kernel32::GetStdHandle(i -11) p .r3'
+        FileWrite $3 "$1$\r$\n$2$\r$\n"
+    ${EndIf}
+    MessageBox MB_ICONSTOP "$1$\r$\n$\r$\n$2" /SD IDOK
     SetErrorLevel 2
     Abort "$1"
 FunctionEnd
@@ -131,11 +141,14 @@ Section
         ${Run} '"$SYSDIR\sc.exe" failure ${SERVICE} reset= 86400 actions= restart/60000/restart/60000/restart/60000'
 
         ; Every user may create folders next to this one. A folder that somebody
-        ; else made could hold keys that they know, so it is not used.
-        CreateDirectory "$Data"
-        ${Run} `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "if ((Get-Acl -LiteralPath '$Data').GetOwner([Security.Principal.SecurityIdentifier]).Value -notin 'S-1-5-32-544', 'S-1-5-18') { exit 1 }"`
-        ${If} $0 != 0
+        ; else made could hold keys that they know, or lead to another place, so it
+        ; is not used. A new one is closed to others from its first moment. Only
+        ; .NET, because a parent program can hide the modules of PowerShell.
+        ${Run} `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "$$ErrorActionPreference = 'Stop'; $$access = [Security.AccessControl.DirectorySecurity]::new(); $$access.SetSecurityDescriptorSddlForm('O:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)'); $$folder = [IO.Directory]::CreateDirectory('$Data', $$access); if (($$folder.Attributes -band 1024) -or $$folder.GetAccessControl('Owner').GetOwner([Security.Principal.SecurityIdentifier]).Value -notin 'S-1-5-32-544', 'S-1-5-18') { exit 3 }"`
+        ${If} $0 == 3
             ${Fail} "The folder $Data belongs to another user. Move it away and try again."
+        ${ElseIf} $0 != 0
+            ${Fail} "The folder $Data could not be created."
         ${EndIf}
         ; Administrators, the system and the service. Nobody else.
         ${Run} '"$SYSDIR\icacls.exe" "$Data" /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "${ACCOUNT}:(OI)(CI)M"'
