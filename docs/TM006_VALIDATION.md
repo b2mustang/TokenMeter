@@ -55,6 +55,28 @@ Use consented ordinary activity. Record the installed version, OS and architectu
 | F10 | With the user's selected real file and exact version, compare the sanitized input, cache and output totals to a known ordinary session. Record discrepancies and coverage. |
 | F11 | Have the owner review measured refresh and account coverage against RG-01 and resolve any provider permission question. |
 
+## Comparison with the usage display
+
+A [first check](https://github.com/b2mustang/TokenMeter/issues/6#issuecomment-8242075409) on 2026-12-30 found the 5-hour value 1 percentage point below `/usage`, for an unknown reason. On 2026-12-31, with the owner's consent, a second check on the same Windows x64 computer used Claude Code 2.1.358 and a Pro plan. Three sessions sent one short made-up prompt each. Every 10 seconds during that time, `claude -p "/usage"` printed the display of Claude Code. The owner's percentages are not recorded here.
+
+| Session | 5-hour value, compared with `/usage` | 7-day value, compared with `/usage` |
+| --- | --- | --- |
+| 1 | 1 point lower | 1 point lower |
+| 2 | equal | 1 point lower |
+| 3 | equal | 1 point lower |
+
+- The display showed the same two percentages in all ten readings, also before the first prompt. So the difference does not come from usage between two readings or from a delay in TokenMeter.
+- All reset times matched to the minute.
+- In both checks the collected value was equal or 1 point lower, and never higher. This fits a status line that rounds down and a display that rounds to the nearest whole number. Anthropic's documentation does not say how either is rounded, so this is an inference.
+- TokenMeter stores the percentage that Claude Code supplies without rounding it. Every value received was a whole number.
+- The stored data held no prompt text, user name or path, and the helper refused a callback after revocation.
+
+The status line is the only documented source of these percentages. The documentation does not mention `/usage` with `-p`, so it served as a comparison here and is not used for collection.
+
+**Owner decision, 2026-12-31:** a value that is equal to the display or up to 1 percentage point lower is accurate enough for a release. This settles the accuracy target proposed for F02. RG-01 stays open until the remaining checks are done.
+
+Not covered: a natural reset, high usage, idle, closed and offline sessions, a change of account, Linux x64 and macOS arm64.
+
 ## Comparison with real logs
 
 On 2026-12-31, with the owner's consent, TokenMeter read all Claude Code logs of one Windows x64 computer into a temporary database, which was then deleted. Only counts and totals were printed, and the owner's numbers are not recorded here.

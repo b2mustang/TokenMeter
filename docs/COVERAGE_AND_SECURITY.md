@@ -13,7 +13,7 @@ Status on 2026-12-30 for the current state of `main`. This is a working review b
 | Function | Windows x64 | Linux x64 | macOS arm64 | Still open |
 | --- | --- | --- | --- | --- |
 | Claude Code tokens | Live, equal to a [second count](TM006_VALIDATION.md#comparison-with-real-logs) of real logs | Tests | Tests | Comparison with usage that Anthropic reports; real logs on Linux and macOS |
-| Claude Code allowance | Live once, [with one unexplained difference](https://github.com/b2mustang/TokenMeter/issues/6#issuecomment-8242075409) | Tests | Tests | All other cases in [TM-006](TM006_VALIDATION.md#acceptance-evidence); mandatory for a release |
+| Claude Code allowance | Live twice, [equal to `/usage` or 1 point lower](TM006_VALIDATION.md#comparison-with-the-usage-display) | Tests | Tests | All other cases in [TM-006](TM006_VALIDATION.md#acceptance-evidence); mandatory for a release |
 | Codex tokens | Live, [explained against the running totals of Codex](TM007_VALIDATION.md#comparison-with-real-sessions) | Tests | Tests | Real logs on Linux and macOS |
 | Codex limits | Live, [one reading that matched the display of Codex](TM007_VALIDATION.md#account-limits) | Tests | Tests | A live reset, more than one limit, a change of account; Linux and macOS |
 | Ollama | Live, [one request](TM008_TM009_VALIDATION.md#evidence) | Tests | Tests | Other endpoints; a real Ollama on Linux and macOS |

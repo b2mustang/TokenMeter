@@ -41,6 +41,7 @@ Claude Code passes its 5-hour and 7-day allowance to a status line command. Toke
 - This replaces a status line that you already use. Keep a copy of the old setting.
 - The command is written for Bash, Zsh and Git Bash.
 - The first reading arrives with your next message in Claude Code. A reading ages while Claude Code is closed, and TokenMeter then marks it as out of date.
+- The percentage can be 1 point lower than the one that `/usage` shows, so an alert can come slightly late.
 - To stop, remove the setting and turn the source off.
 
 ### Ollama and LM Studio
