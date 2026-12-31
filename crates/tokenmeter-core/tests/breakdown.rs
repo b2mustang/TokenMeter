@@ -247,3 +247,72 @@ fn each_request_is_priced_alone_and_only_when_it_counts() {
     assert_eq!(local, None);
     assert_eq!(energy, None);
 }
+
+#[test]
+fn variants_of_one_local_model_stay_apart() {
+    let (source, scope, host) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
+    let mut db = Store::in_memory().unwrap();
+    db.register_source(&SourceRegistration {
+        id: source,
+        scope,
+        host,
+        provider: Provider::Ollama,
+        scope_kind: ScopeKind::LocalRuntime,
+        kind: SourceKind::Gateway,
+        coverage: Coverage::RequestEvents,
+        consented_at_ms: 0,
+        adapter_version: 1,
+    })
+    .unwrap();
+    let label = |text| RegistryLabel::new(text).unwrap();
+    let mut observations = Vec::new();
+    for (n, tag) in [
+        (1, Some("8b")),
+        (2, Some("32b")),
+        (3, None),
+        (4, Some("8b")),
+    ] {
+        let tag = tag.map(label);
+        let model = db.register_model(Provider::Ollama, &label("synthetic"), tag.as_ref(), None);
+        observations.push(UsageObservation {
+            identity: SourceIdentity::Native([n; 32]),
+            logical_alias: None,
+            coverage: Overlap::Authoritative,
+            kind: EventKind::Request,
+            outcome: Outcome::Complete,
+            record_end_offset: i64::from(n),
+            model: Some(model.unwrap()),
+            project: None,
+            event_at_ms: Some(100),
+            observed_at_ms: 1,
+            reported: ReportedUsage {
+                input: Some(10),
+                output: Some(i64::from(n)),
+                ..Default::default()
+            },
+            semantics: UsageSemantics::OllamaV1,
+            durations: Default::default(),
+        });
+    }
+    db.ingest(&IngestBatch {
+        source,
+        stream: [9; 32],
+        expected_version: 0,
+        next: StreamCheckpoint {
+            committed_offset: 100,
+            parser_version: 1,
+            ..Default::default()
+        },
+        committed_at_ms: 1,
+        observations,
+    })
+    .unwrap();
+    let groups: Vec<_> = db
+        .usage_breakdown(scope, host, &[100, 200], &[])
+        .unwrap()
+        .into_iter()
+        .map(|g| (g.model.unwrap(), g.summary.output.known_sum.unwrap()))
+        .collect();
+    let expected = [("synthetic", 3), ("synthetic:32b", 2), ("synthetic:8b", 5)];
+    assert_eq!(groups, expected.map(|(name, sum)| (name.to_owned(), sum)));
+}

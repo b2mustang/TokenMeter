@@ -31,7 +31,7 @@ The field meanings come from the runtimes' documentation, read on 2026-12-30: [O
 
 These follow the published OpenAI or Anthropic shape, or the field's name. A live runtime has not confirmed them.
 
-- Whether Ollama's `prompt_eval_count` includes the cached count. It is treated as inclusive. A cached count larger than the input makes the counters unknown.
+- Whether Ollama's `prompt_eval_count` includes the cached count. It is treated as inclusive. A cached count larger than the input makes the counters unknown. The real Ollama reported the cached count as zero in the one request checked, so this is still open.
 - Whether LM Studio's `total_output_tokens` includes reasoning. It is treated as inclusive, with the same check.
 - The `usage` objects of the compatible endpoints. LM Studio's pages do not show them, and Ollama's list only the Anthropic input and output fields.
 - Cached input on `/v1/messages`. A nonzero cache count leaves the input unknown.
@@ -51,4 +51,8 @@ Tests use synthetic responses in the documented shapes over real loopback socket
 
 The dependencies `hyper` 1.13.0, `hyper-util` 0.1.21, `http-body-util` 0.1.5, `httparse` 1.10.1, `httpdate` 1.0.4, `mio` 1.2.5, `socket2` 0.6.5, `want` 0.3.2, `try-lock` 0.2.5 and `atomic-waker` 1.1.2 are licensed under MIT, or under a choice of MIT or Apache-2.0. The GitHub Advisory Database listed no advisory for these versions on 2026-12-30. Their notices must be added to `THIRD-PARTY-NOTICES.txt` when the packaged desktop links this crate.
 
-Issues #8 and #9 stay open. They need a comparison against a real Ollama and a real LM Studio on each target platform.
+On 2026-12-31, with the owner's consent, one made-up prompt went through the gateway to a real Ollama 0.40.25 on Windows x64 with `gpt-oss:20b`, streamed from `/api/chat`. The input, cached and output counts that TokenMeter stored equaled those in the response. The response arrived in parts as the model wrote it. The stored files held no text of the prompt or the reply, and no token.
+
+The same check showed that the window and the exports left out the tag of an Ollama model, so variants such as `8b` and `32b` shared one row. The database had kept them apart, so the correction also applies to earlier records.
+
+Issues #8 and #9 stay open. They need a comparison against a real LM Studio, the other endpoints of Ollama, and Linux x64 and macOS arm64.

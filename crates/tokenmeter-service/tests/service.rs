@@ -526,6 +526,8 @@ fn a_gateway_records_only_while_on_and_not_paused() {
     wait_for("recorded", || requests(&service, name) == 1);
     let usage = service.usage(&ALL_TIME).unwrap();
     assert_eq!(usage.rows[0].output.known.as_deref(), Some("7"));
+    let model = usage.rows[0].model.as_deref();
+    assert_eq!(model, Some("synthetic-local:latest"));
     assert!(ask(&address, "wrong").starts_with("HTTP/1.1 401"));
 
     // Paused: the user's tool goes on working and nothing is recorded.

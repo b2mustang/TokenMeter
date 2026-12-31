@@ -529,7 +529,7 @@ async fn observations_are_stored_once_and_without_text() {
     assert_eq!(usage.output.known_sum, Some(36));
     assert_eq!(usage.total.known_sum, Some(58));
     let groups = db.usage_breakdown(source.scope, source.host, &[0, i64::MAX], &[]);
-    assert_eq!(groups.unwrap()[0].model.as_deref(), Some("synthetic"));
+    assert_eq!(groups.unwrap()[0].model.as_deref(), Some("synthetic:7b"));
 
     db.set_source_consent(source.id, source.scope, None)
         .unwrap();

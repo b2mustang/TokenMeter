@@ -16,7 +16,8 @@ Status on 2026-12-30 for the current state of `main`. This is a working review b
 | Claude Code allowance | Live once, [with one unexplained difference](https://github.com/b2mustang/TokenMeter/issues/6#issuecomment-8242075409) | Tests | Tests | All other cases in [TM-006](TM006_VALIDATION.md#acceptance-evidence); mandatory for a release |
 | Codex tokens | Live, [explained against the running totals of Codex](TM007_VALIDATION.md#comparison-with-real-sessions) | Tests | Tests | Real logs on Linux and macOS |
 | Codex limits | Live, [one reading that matched the display of Codex](TM007_VALIDATION.md#account-limits) | Tests | Tests | A live reset, more than one limit, a change of account; Linux and macOS |
-| Ollama and LM Studio | Tests | Tests | Tests | A real runtime on each platform |
+| Ollama | Live, [one request](TM008_TM009_VALIDATION.md#evidence) | Tests | Tests | Other endpoints; a real Ollama on Linux and macOS |
+| LM Studio | Tests | Tests | Tests | A real LM Studio on each platform |
 | NVIDIA graphics card power | Live, idle only | Tests | No | Under load, and against a wall meter |
 | AMD graphics power | No | Tests | No | Real hardware |
 | Processor power | No | Tests | No | Real hardware; many systems let only root read it |

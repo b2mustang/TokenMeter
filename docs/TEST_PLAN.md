@@ -34,7 +34,7 @@ As of 2026-12-31. "Synthetic" means automated tests with made-up data, which CI 
 | T02 | Synthetic: old, missing, repeated and conflicting readings, a full queue, withdrawn consent | Live: offline, signed out, reset, sleep |
 | T03 | Synthetic: duplicates, replays, partial lines, rotation, archives, missing values. Real logs of both tools on one Windows computer: equal to a second count, and for Codex explained against its own running totals | Claude Code against usage that Anthropic reports. Real logs on Linux and macOS |
 | T04 | Synthetic Codex server: limits, resets, failures, waiting times, sleep. On Windows, the real Codex while signed out, and one signed-in reading that matched the display of Codex | A live reset and a change of account. Linux and macOS |
-| T05 | Synthetic: with and without streaming, cancellation, missing counters, restart | A real Ollama and a real LM Studio |
+| T05 | Synthetic: with and without streaming, cancellation, missing counters, restart. One streamed request to a real Ollama on Windows | Other endpoints of Ollama, a real LM Studio, Linux and macOS |
 | T06 | Synthetic over real loopback connections: all listed cases | Nothing known |
 | T07 | Synthetic: all listed cases | Nothing known |
 | T08 | Synthetic: gaps, sleep, overlapping sensors, unsupported systems. A real NVIDIA card on Windows, idle | Load, a wall meter, real AMD and processor sensors on Linux |

@@ -14,7 +14,8 @@ pub const MAX_BUCKETS: usize = 400;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UsageGroup {
-    /// The registered model name. `None` when the source did not report one.
+    /// The registered model name, with its variant as `name:variant` if it has one.
+    /// `None` when the source did not report a model.
     pub model: Option<String>,
     /// Index into the supplied buckets. `None` when the event has no known time.
     pub bucket: Option<usize>,
@@ -53,7 +54,8 @@ impl Store {
         let cloud = CloudEstimator::new(&self.conn, cloud)?;
         let mut statement = self.conn.prepare_cached(
             "SELECT quality,unresolved_overlap,outcome,input_total,output_total,cache_read,cache_write,
-                    reasoning,normalized_total,event_at_ms,display_name,account_scopes.provider_id,
+                    reasoning,normalized_total,event_at_ms,
+                    display_name || COALESCE(':' || models.revision,''),account_scopes.provider_id,
                     input_uncached,cache_write_5m,cache_write_1h
              FROM usage_events JOIN account_scopes USING(scope_id) LEFT JOIN models USING(model_id)
              WHERE scope_id=?1 AND host_id=?2
