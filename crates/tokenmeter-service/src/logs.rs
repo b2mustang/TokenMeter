@@ -36,6 +36,8 @@ pub(crate) struct LogImporter {
     pub compressed: u64,
     pub folder_missing: bool,
     pub failed_files: u64,
+    /// Whether the folder was looked at, so that nothing pending means done.
+    pub scanned: bool,
 }
 
 pub(crate) enum Step {
@@ -53,6 +55,7 @@ impl LogImporter {
             compressed: 0,
             folder_missing: false,
             failed_files: 0,
+            scanned: false,
         }
     }
 
@@ -74,6 +77,7 @@ impl LogImporter {
         self.compressed = 0;
         self.failed_files = 0;
         self.folder_missing = true;
+        self.scanned = true;
         for root in roots {
             let root = home.join(root);
             if fs::symlink_metadata(&root).is_ok_and(|m| m.is_dir()) {

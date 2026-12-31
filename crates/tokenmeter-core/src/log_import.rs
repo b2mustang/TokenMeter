@@ -2,6 +2,8 @@
 //! only the projection from one complete line to allowlisted numeric metadata.
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 
+use uuid::Uuid;
+
 use crate::storage::{
     Coverage, Provider, SourceKind, SourceRegistration, Store, StoreError, scoped_identity,
 };
@@ -189,10 +191,19 @@ pub fn import_log<R: Read + Seek>(
             .is_some_and(|c| c.checkpoint.generation != request.generation)
     {
         let mut observations = Vec::with_capacity(observed.len());
+        // A log names the same few models over and over.
+        let mut models = Vec::<(RegistryLabel, Uuid)>::new();
         for (mut observation, model) in observed {
             if let Some(label) = model {
-                observation.model =
-                    Some(store.register_model(request.provider, &label, None, None)?);
+                let known = models.iter().find(|(name, _)| *name == label);
+                observation.model = Some(match known {
+                    Some((_, id)) => *id,
+                    None => {
+                        let id = store.register_model(request.provider, &label, None, None)?;
+                        models.push((label, id));
+                        id
+                    }
+                });
             }
             observations.push(*observation);
         }

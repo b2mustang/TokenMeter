@@ -163,6 +163,33 @@ fn requests(service: &Service, name: SourceName) -> usize {
 }
 
 #[test]
+fn the_window_gets_answers_during_a_long_import() {
+    let rig = Rig::new();
+    for file in 0..200 {
+        let path = rig.root.join(format!("claude/projects/p/{file}.jsonl"));
+        append(&path, &[claude_line(&format!("msg_{file}"), 5)]);
+    }
+    let service = rig.start();
+    service
+        .set_enabled(SourceName::ClaudeHistory, true)
+        .unwrap();
+    // The stages that a window would show. Nearly every file is one, unless the
+    // collector keeps the window waiting.
+    let mut stages = std::collections::BTreeSet::new();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let view = source(&service, SourceName::ClaudeHistory);
+        stages.insert(view.files_remaining);
+        if view.state == SourceState::Active {
+            break;
+        }
+        assert!(Instant::now() < deadline, "timed out: {stages:?}");
+    }
+    assert_eq!(requests(&service, SourceName::ClaudeHistory), 200);
+    assert!(stages.len() > 100, "{stages:?}");
+}
+
+#[test]
 fn nothing_is_written_before_the_first_opt_in() {
     let rig = Rig::new();
     append(&rig.claude(), &[claude_line("msg_a", 5)]);

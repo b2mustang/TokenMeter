@@ -5,7 +5,7 @@ use std::fmt;
 use std::fs::File;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
@@ -168,7 +168,7 @@ impl Config {
 pub struct Service {
     config: Config,
     secrets: Arc<dyn SecretStore>,
-    state: Arc<Mutex<State>>,
+    state: Arc<Shared>,
     signal: Sender<Signal>,
     worker: Mutex<Option<JoinHandle<()>>>,
 }
@@ -181,11 +181,29 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+/// The state that the collector and the window share.
+struct Shared {
+    state: Mutex<State>,
+    /// Calls that are waiting for the state.
+    waiting: AtomicUsize,
+}
+
 /// A panic in one step must not take the whole application down with it.
-fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
-    state
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+fn lock(shared: &Shared) -> MutexGuard<'_, State> {
+    shared.waiting.fetch_add(1, Ordering::SeqCst);
+    let state = shared.state.lock();
+    shared.waiting.fetch_sub(1, Ordering::SeqCst);
+    state.unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+impl Shared {
+    /// Let waiting calls go first. A mutex is not a queue: without this, the
+    /// collector can take it again and again while the window waits.
+    fn give_way(&self) {
+        while self.waiting.load(Ordering::SeqCst) > 0 {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
 }
 
 impl State {
@@ -596,7 +614,7 @@ struct LimitsSchedule {
 
 struct Worker {
     config: Config,
-    state: Arc<Mutex<State>>,
+    state: Arc<Shared>,
     signal: Receiver<Signal>,
     runtime: Option<tokio::runtime::Runtime>,
     telemetry: Option<Telemetry>,
@@ -636,7 +654,9 @@ impl Worker {
                 lock(&self.state).scan(&self.config);
             }
             lock(&self.state).check_alerts(now_ms());
-            // One batch at a time, so commands and other sources stay prompt.
+            // One batch at a time, and only when nobody waits, so that the window
+            // and other sources stay prompt during a long import.
+            self.state.give_way();
             busy = lock(&self.state).import();
             if !busy {
                 lock(&self.state).save_changes(&self.config.data_dir);
@@ -835,7 +855,10 @@ impl Service {
     /// credential store can ask the user to unlock it, so do not call this on the
     /// thread that draws the window.
     pub fn start(config: Config, secrets: Arc<dyn SecretStore>) -> Self {
-        let state = Arc::new(Mutex::new(State::load(&config, secrets.as_ref())));
+        let state = Arc::new(Shared {
+            state: Mutex::new(State::load(&config, secrets.as_ref())),
+            waiting: AtomicUsize::new(0),
+        });
         let (signal, receiver) = channel();
         let worker = Worker {
             config: config.clone(),
@@ -1142,7 +1165,7 @@ impl Service {
             SourceState::Error
         } else if importer.is_some_and(|i| i.folder_missing) {
             SourceState::FolderMissing
-        } else if importer.is_some_and(|i| i.remaining() > 0) {
+        } else if importer.is_some_and(|i| !i.scanned || i.remaining() > 0) {
             SourceState::Importing
         } else if sensors.is_some_and(|s| s.iter().all(|sensor| !sensor.readable)) {
             SourceState::Unsupported

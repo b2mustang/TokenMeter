@@ -434,12 +434,11 @@ struct StoredEvent {
 }
 
 fn read_event(conn: &Connection, id: &str, origin: &Origin) -> Result<StoredEvent, StoreError> {
-    Ok(conn.query_row(
-            "SELECT input_total,input_uncached,cache_read,cache_write,cache_write_5m,cache_write_1h,
+    Ok(conn.prepare_cached("SELECT input_total,input_uncached,cache_read,cache_write,cache_write_5m,cache_write_1h,
                output_total,reasoning,provider_reported_total,normalized_total,total_duration_ns,
                load_duration_ns,prompt_eval_duration_ns,output_eval_duration_ns,
                normalization_version,outcome,model_id,project_id,event_at_ms,quality,unresolved_overlap,event_kind
-             FROM usage_events WHERE event_id=?1 AND scope_id=?2 AND host_id=?3",params![id,origin.scope,origin.host],
+             FROM usage_events WHERE event_id=?1 AND scope_id=?2 AND host_id=?3")?.query_row(params![id,origin.scope,origin.host],
             |r| { let mut metrics = [None;14];
                   for (i,m) in metrics.iter_mut().enumerate() { *m=r.get(i)?; }
                   Ok(StoredEvent{value:Canonical{metrics,semantics:r.get(14)?,outcome:r.get(15)?,model:r.get(16)?,
@@ -471,74 +470,69 @@ fn ingest_observation(
         event_at: obs.event_at_ms,
     };
     if let Some(model) = &incoming.model {
-        let valid: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM models WHERE model_id=?1 AND provider_id=?2)",
-            params![model, origin.provider],
-            |r| r.get(0),
-        )?;
+        let valid: bool = conn
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM models WHERE model_id=?1 AND provider_id=?2)",
+            )?
+            .query_row(params![model, origin.provider], |r| r.get(0))?;
         if !valid {
             return Err(StoreError::Invalid);
         }
     }
     if let Some(project) = &incoming.project {
-        let valid: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM projects WHERE project_id=?1)",
-            [project],
-            |r| r.get(0),
-        )?;
+        let valid: bool = conn
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM projects WHERE project_id=?1)")?
+            .query_row([project], |r| r.get(0))?;
         if !valid {
             return Err(StoreError::Invalid);
         }
     }
     let native_id = identity(batch, obs);
     let digest = observation_digest(obs);
-    let previous: Option<(String, IdentityDigest, String)> = conn.query_row(
-        "SELECT event_id,sanitized_metrics_digest,observation_id FROM event_observations WHERE source_id=?1 AND source_event_digest=?2",
+    let previous: Option<(String, IdentityDigest, String)> = conn.prepare_cached("SELECT event_id,sanitized_metrics_digest,observation_id FROM event_observations WHERE source_id=?1 AND source_event_digest=?2")?.query_row(
         params![origin.source, native_id], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
     let alias_id: Option<String> = match obs.logical_alias {
-        Some(alias) => conn.query_row(
-            "SELECT event_id FROM event_aliases WHERE scope_id=?1 AND host_id=?2 AND namespace=?3 AND logical_event_digest=?4",
+        Some(alias) => conn.prepare_cached("SELECT event_id FROM event_aliases WHERE scope_id=?1 AND host_id=?2 AND namespace=?3 AND logical_event_digest=?4")?.query_row(
             params![origin.scope,origin.host,obs.kind.key(),alias], |r| r.get(0)).optional()?,
         None => None,
     };
     let mut merged_candidate = None;
     if let Some((old_id, old_digest, observation_id)) = &previous {
         if let Some(target) = alias_id.as_ref().filter(|target| *target != old_id) {
-            let has_identity: bool = conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM event_aliases WHERE event_id=?1)",
-                [old_id],
-                |r| r.get(0),
-            )?;
+            let has_identity: bool = conn
+                .prepare_cached("SELECT EXISTS(SELECT 1 FROM event_aliases WHERE event_id=?1)")?
+                .query_row([old_id], |r| r.get(0))?;
             let old = read_event(conn, old_id, origin)?;
             if has_identity || old.kind != obs.kind.key() {
                 return Err(StoreError::Conflict);
             }
             // A later complete observation identified an earlier unaliased event.
             // The database checks immutable scope, host and event kind on this rebind.
-            conn.execute(
-                "UPDATE event_observations SET event_id=?1 WHERE event_id=?2",
-                params![target, old_id],
-            )?;
-            conn.execute("DELETE FROM usage_events WHERE event_id=?1", [old_id])?;
+            conn.prepare_cached("UPDATE event_observations SET event_id=?1 WHERE event_id=?2")?
+                .execute(params![target, old_id])?;
+            conn.prepare_cached("DELETE FROM usage_events WHERE event_id=?1")?
+                .execute([old_id])?;
             merged_candidate = Some(old);
         }
         if old_digest == &digest {
             return Ok(());
         }
-        let already_seen: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM event_observation_revisions
+        let already_seen: bool = conn
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM event_observation_revisions
             WHERE observation_id=?1 AND sanitized_metrics_digest=?2)",
-            params![observation_id, digest],
-            |r| r.get(0),
-        )?;
+            )?
+            .query_row(params![observation_id, digest], |r| r.get(0))?;
         if already_seen {
             return Ok(());
         }
     }
     let existing = alias_id.or_else(|| previous.map(|(id, _, _)| id));
+    // IDs in order of creation land next to each other in the indexes. Random ones
+    // would rewrite pages all over the file in every batch of a long import.
     let id = existing
         .clone()
-        .unwrap_or_else(|| Uuid::new_v4().to_string());
+        .unwrap_or_else(|| Uuid::now_v7().to_string());
     // Generation rollover can re-expose old bytes without proving record identity.
     // A secondary source only joins the counted view once matched to an authoritative event.
     let uncertain = obs.coverage == Overlap::PossiblyDuplicated
@@ -573,11 +567,12 @@ fn ingest_observation(
     if changed {
         write_canonical(conn, &id, origin, obs, &winner, &quality, unresolved)?;
         // Derived costs cascade from energy estimates. No stale calculation survives a revision.
-        conn.execute("DELETE FROM energy_estimates WHERE event_id=?1", [&id])?;
+        conn.prepare_cached("DELETE FROM energy_estimates WHERE event_id=?1")?
+            .execute([&id])?;
     }
     if let Some(alias) = obs.logical_alias {
-        conn.execute("INSERT INTO event_aliases(scope_id,host_id,namespace,logical_event_digest,event_id)
-            VALUES (?1,?2,?3,?4,?5) ON CONFLICT(scope_id,host_id,namespace,logical_event_digest) DO NOTHING",
+        conn.prepare_cached("INSERT INTO event_aliases(scope_id,host_id,namespace,logical_event_digest,event_id)
+            VALUES (?1,?2,?3,?4,?5) ON CONFLICT(scope_id,host_id,namespace,logical_event_digest) DO NOTHING")?.execute(
             params![origin.scope,origin.host,obs.kind.key(),alias,id])?;
     }
     let raw = obs.reported;
@@ -585,8 +580,7 @@ fn ingest_observation(
         .iter()
         .enumerate()
         .fold(0i64, |mask, (i, n)| mask | (i64::from(n.is_some()) << i));
-    conn.execute(
-        "INSERT INTO event_observations(observation_id,event_id,source_id,source_event_digest,revision,observed_at_ms,
+    conn.prepare_cached("INSERT INTO event_observations(observation_id,event_id,source_id,source_event_digest,revision,observed_at_ms,
             adapter_version,semantics_key,field_presence_mask,sanitized_metrics_digest,provider_input,provider_output,
             provider_cache_read,provider_cache_write,provider_cache_write_5m,provider_cache_write_1h,provider_reasoning,provider_total,outcome)
          VALUES (?1,?2,?3,?4,1,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)
@@ -597,8 +591,8 @@ fn ingest_observation(
            provider_output=excluded.provider_output,provider_cache_read=excluded.provider_cache_read,
            provider_cache_write=excluded.provider_cache_write,provider_cache_write_5m=excluded.provider_cache_write_5m,
            provider_cache_write_1h=excluded.provider_cache_write_1h,provider_reasoning=excluded.provider_reasoning,
-           provider_total=excluded.provider_total,outcome=excluded.outcome",
-        params![Uuid::new_v4().to_string(),id,origin.source,native_id,obs.observed_at_ms,origin.adapter,
+           provider_total=excluded.provider_total,outcome=excluded.outcome")?.execute(
+        params![Uuid::now_v7().to_string(),id,origin.source,native_id,obs.observed_at_ms,origin.adapter,
                 obs.semantics.as_str(),mask,digest,raw.input,raw.output,raw.cache_read,raw.cache_write,
                 raw.cache_write_5m,raw.cache_write_1h,raw.reasoning,raw.total,obs.outcome.key()],
     )?;
@@ -615,8 +609,7 @@ fn write_canonical(
     unresolved: bool,
 ) -> Result<(), StoreError> {
     let m = &event.metrics;
-    conn.execute(
-        "INSERT INTO usage_events(event_id,scope_id,host_id,model_id,project_id,event_at_ms,observed_at_ms,
+    conn.prepare_cached("INSERT INTO usage_events(event_id,scope_id,host_id,model_id,project_id,event_at_ms,observed_at_ms,
            event_kind,outcome,normalization_version,input_total,input_uncached,cache_read,cache_write,
            cache_write_5m,cache_write_1h,output_total,reasoning,provider_reported_total,normalized_total,
            total_duration_ns,load_duration_ns,prompt_eval_duration_ns,output_eval_duration_ns,quality,unresolved_overlap,
@@ -631,7 +624,7 @@ fn write_canonical(
            normalized_total=excluded.normalized_total,total_duration_ns=excluded.total_duration_ns,
            load_duration_ns=excluded.load_duration_ns,prompt_eval_duration_ns=excluded.prompt_eval_duration_ns,
            output_eval_duration_ns=excluded.output_eval_duration_ns,quality=excluded.quality,
-           unresolved_overlap=excluded.unresolved_overlap,revision=revision+1,updated_at_ms=MAX(updated_at_ms,excluded.updated_at_ms)",
+           unresolved_overlap=excluded.unresolved_overlap,revision=revision+1,updated_at_ms=MAX(updated_at_ms,excluded.updated_at_ms)")?.execute(
         params![id,origin.scope,origin.host,event.model,event.project,event.event_at,obs.observed_at_ms,
             obs.kind.key(),event.outcome,event.semantics,m[0],m[1],m[2],m[3],m[4],m[5],m[6],m[7],m[8],
             m[9],m[10],m[11],m[12],m[13],quality,unresolved],

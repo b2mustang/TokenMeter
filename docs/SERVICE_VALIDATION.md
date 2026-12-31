@@ -81,9 +81,11 @@ The list prices are part of the program (`crates/tokenmeter-core/src/pricing.rs`
 
 ## Evidence
 
-Nineteen tests drive the whole service against synthetic logs, a synthetic runtime, a synthetic Codex and an in-memory credential store. They cover each statement above that concerns consent, pause, restart, archiving, replacement, a locked or lost key, a second copy, deletion, prices, subscriptions, cloud energy and exports, and they check that prompt, reply, path, key and token markers are absent from every file written. Eighteen deliberate breakages were tried. One of them, which let a copy that does not collect answer the request to show the window, was missed at first; that check has been added.
+Twenty tests drive the whole service against synthetic logs, a synthetic runtime, a synthetic Codex and an in-memory credential store. They cover each statement above that concerns consent, pause, restart, archiving, replacement, a locked or lost key, a second copy, deletion, prices, subscriptions, cloud energy and exports, and they check that prompt, reply, path, key and token markers are absent from every file written. Eighteen deliberate breakages were tried. One of them, which let a copy that does not collect answer the request to show the window, was missed at first; that check has been added.
 
 The price calculation has its own tests, including Anthropic's published example and requests exactly at and just above each size limit. Ten deliberate breakages of it were all noticed. So were eleven in the cloud energy calculation. No estimate has been compared with a real API invoice.
+
+A first import runs in batches in the background, and a call from the window goes before the next batch. Measured on one Windows computer on 2026-12-30 with synthetic logs, 800 files with 40,000 requests took 19 to 20 seconds, and no call waited longer than 0.2 seconds. Before this was corrected, the same import took 46 seconds and one call waited for 44 of them. Grouping 200,000 requests over 90 days for the overview took about 0.4 seconds.
 
 CI also writes, replaces and deletes one synthetic entry in the real credential store on Windows and macOS. The Linux Secret Service has not been tested, because the runner has none. No real log folder has been read by this service.
 
