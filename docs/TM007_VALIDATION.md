@@ -23,7 +23,7 @@ Codex compresses a session about a week after its last use, from `.jsonl` to `.j
 - TokenMeter remembers the size of an archive that it has read to the end, and does not open it again while the size stays the same.
 - A damaged archive is shown as an unreadable file. The complete batches of up to 1,024 lines before the damage stay counted.
 
-The behavior was read on 2026-12-30 in the public source of Codex (`codex-rs/rollout`). No source was copied. Tests use a file made with the original zstd library 1.5.7 that has several frames, and synthetic sessions that are compressed, continued and damaged. Nine deliberate breakages of this code were all noticed. No archive written by Codex itself has been read.
+The behavior was read on 2026-12-30 in the public source of Codex (`codex-rs/rollout`). No source was copied. Tests use a file made with the original zstd library 1.5.7 that has several frames, and synthetic sessions that are compressed, continued and damaged. Nine deliberate breakages of this code were all noticed. Five million randomly damaged archives were read without a crash, in up to 4 milliseconds each. That test is not in the repository. No archive written by Codex itself has been read, and the optional checksum in an archive is not compared.
 
 The decoder is `ruzstd` 0.9.1 (MIT, written in Rust, without further dependencies). The OSV database listed no advisory for this version on 2026-12-30.
 

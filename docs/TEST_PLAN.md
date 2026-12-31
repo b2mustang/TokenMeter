@@ -1,6 +1,6 @@
 # Test plan — v0.1.0 approved requirements
 
-**Status:** Baseline updated 2026-11-28. Tests below are planned, not executed. Release acceptance is for the complete desktop MVP, not a standalone technical prototype.
+**Status:** Baseline updated 2026-11-28. [Progress](#progress) says what has been done since. No test below has fully passed yet unless it says so there. Release acceptance is for the complete desktop MVP, not a standalone technical prototype.
 
 ## Required release verification
 
@@ -23,3 +23,25 @@
 | T15 | Release integration | All required MVP functions tested together, documented limitations, separate pricing/costs, security/licensing and signing readiness; owner release approval. No partial prototype declared MVP. |
 
 Synthetic fixtures only in CI/repository. Consented live-account/device tests must use sanitized outputs; never commit credentials or raw conversation logs. Record test ID, date, environment, source/version, expected/actual, pass/fail, evidence and issue link. Any failing mandatory release gate blocks publication.
+
+## Progress
+
+As of 2026-12-30. "Synthetic" means automated tests with made-up data, which CI runs on Windows x64, Linux x64 and macOS arm64. Details and evidence are in [Coverage, security and license review](COVERAGE_AND_SECURITY.md).
+
+| Test ID | Done | Missing |
+|---|---|---|
+| T01 | One live comparison on Windows, [with one unexplained difference](https://github.com/b2mustang/TokenMeter/issues/6#issuecomment-8242075409) | Linux and macOS, longer observation, account switch, the owner's decision on RG-01 |
+| T02 | Synthetic: old, missing, repeated and conflicting readings, a full queue, withdrawn consent | Live: offline, signed out, reset, sleep |
+| T03 | Synthetic: duplicates, replays, partial lines, rotation, archives, missing values. Field names and types of real Codex logs | Comparison of a real Claude Code and a real Codex log with known usage |
+| T04 | Synthetic Codex server: limits, resets, failures, waiting times, sleep. The real Codex while signed out | A signed-in account, compared with the display of Codex |
+| T05 | Synthetic: with and without streaming, cancellation, missing counters, restart | A real Ollama and a real LM Studio |
+| T06 | Synthetic over real loopback connections: all listed cases | Nothing known |
+| T07 | Synthetic: all listed cases | Nothing known |
+| T08 | Synthetic: gaps, sleep, overlapping sensors, unsupported systems. A real NVIDIA card on Windows, idle | Load, a wall meter, real AMD and processor sensors on Linux |
+| T09 | Synthetic: all listed cases, including 100 W for one hour | Nothing known |
+| T10 | Synthetic: all listed cases | Nothing known |
+| T11 | Synthetic: all functions of the window and the alerts. Keyboard use and contrast in Chromium | A person who uses the installed application, its tray menu and a real notification |
+| T12 | Synthetic: markers in database, settings, exports and messages, limits, permissions, missing credential store | An independent review, if the owner wants one |
+| T13 | In CI, the package of each system is installed, opened, closed, updated and removed. Stored data survives. The Linux package also installs on clean Ubuntu 22.04 and 24.04 images | A person who installs and uses it on each system, and other versions of the systems |
+| T14 | Not needed so far, because no component was reused. Licenses and advisories of all dependencies were checked | Repeat before any reuse |
+| T15 | Not started | Everything above, signing, and the owner's approval |

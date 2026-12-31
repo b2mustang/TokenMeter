@@ -6,6 +6,7 @@ Status on 2026-12-30 for the current state of `main`. This is a working review b
 
 - **Live**: used with the real tool, account or hardware on this platform.
 - **Tests**: automated tests with synthetic data pass on this platform in CI. No real tool was involved.
+- **CI**: the real program or package ran on a CI machine, and no person looked at it.
 - **Build only**: it compiles there and nobody has used it.
 - **No**: not available.
 
@@ -20,11 +21,11 @@ Status on 2026-12-30 for the current state of `main`. This is a working review b
 | AMD graphics power | No | Tests | No | Real hardware |
 | Processor power | No | Tests | No | Real hardware; many systems let only root read it |
 | Rates, costs, exports, deletion | Tests | Tests | Tests | A comparison with a real API invoice |
-| Credential store | Live, one synthetic entry | Not tested | Live, one synthetic entry | Linux Secret Service, locked and unlocked |
+| Credential store | Live, one synthetic entry | CI, one synthetic entry in a GNOME keyring | CI, one synthetic entry | A locked store, and other Secret Services on Linux such as KWallet |
 | Tray menu | Created; look not checked | No, [by design](SERVICE_VALIDATION.md#background-tray-and-alerts) | Build only | A person has to look at it |
 | Notifications | Accepted by Windows; not seen | Build only | Build only | A person has to look at them |
-| Window | Live, with every source off and with synthetic sources | Build only | Build only | Use by a person, also with a screen reader. [Keyboard and contrast](SERVICE_VALIDATION.md#accessibility) were checked with synthetic data |
-| Installer | Built and inspected in CI | Built and inspected in CI | Built and inspected in CI | Installing, updating and removing the current version |
+| Window | Live, with every source off and with synthetic sources | CI, opened and closed with every source off | CI, opened with every source off | Use by a person, also with a screen reader. [Keyboard and contrast](SERVICE_VALIDATION.md#accessibility) were checked with synthetic data |
+| Installer | CI | CI, also on clean Ubuntu 22.04 and 24.04 images | CI | Installation by a person, an update from an older version, and signed packages |
 
 CI uses Windows Server 2025, Ubuntu 22.04 and macOS 15. Other versions have not been tried. The macOS package asks for macOS 11 or newer. The Windows installer does not install the WebView2 runtime. Windows 11 includes it, and on an older Windows it may be missing.
 
@@ -40,7 +41,7 @@ What the sources cannot see is listed with each of them: [Claude Code](TM006_VAL
 | Local network | Gateways listen on 127.0.0.1 only, need a random token and reach one loopback runtime. | Gateway tests, including foreign hosts, absolute addresses and `CONNECT` |
 | Other programs | Only `codex`, `nvidia-smi` and the system's own command to stop a process that TokenMeter started. All are started by absolute path without a shell. | Source review, tests with a synthetic Codex |
 | Provider accounts | No password, token or browser session of a provider is read. Codex is asked for limits and nothing else. | Tests check the exact requests |
-| Own secret | One key in the credential store of the system. Without it nothing is collected. | Service tests; the real store on Windows and macOS in CI |
+| Own secret | One key in the credential store of the system. Without it nothing is collected. | Service tests; the real store of each system in CI |
 | Window | Fifteen commands for one local window, without file paths or network addresses. Only bundled scripts run. | Permission tests with another window and a remote page |
 | Files of other users | On Linux and macOS the data folder has mode 0700. On Windows it has the permissions of the user's own application data. The folder for quota callbacks is checked for owner and access rights on every platform. | Mailbox tests; the data folder by source review |
 | Hostile input | Lines, messages, replies, unpacked archives and counts of files are limited in size. A malformed line is skipped and counted. | Tests of limits and malformed input |
