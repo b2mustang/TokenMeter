@@ -1,49 +1,132 @@
-import { useEffect, useState } from 'react';
-import { getAppStatus, type AppStatus } from './lib/desktop';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Overview } from './components/Overview';
+import { Rates } from './components/Rates';
+import { Sources } from './components/Sources';
+import {
+  DesktopError, exportUsage, getAppStatus, getEnergy, getOverview, getRates, getUsage, isTauri,
+  refreshSources, setPaused, type AppStatus, type Energy, type Overview as OverviewData, type Rate, type Usage,
+} from './lib/desktop';
+import { dayBoundaries, problemText } from './lib/format';
 
-type StatusView =
-  | { state: 'loading' | 'unavailable' | 'failed' }
-  | { state: 'ready'; data: AppStatus };
+type View = 'overview' | 'sources' | 'rates';
+interface Data { overview: OverviewData; usage: Usage; energy: Energy[]; rates: Rate[] }
 
-export function App() {
-  const [view, setView] = useState<StatusView>({ state: 'loading' });
-  const [request, setRequest] = useState(0);
+const POLL_MS = 5000;
+const ranges = [7, 30, 90];
+
+const explain = (error: unknown) => error instanceof DesktopError && error.problem
+  ? problemText[error.problem]
+  : 'TokenMeter could not read its data. Try again.';
+const starting = (error: unknown) => error instanceof DesktopError && error.problem === 'notRunning';
+
+async function load(days: number): Promise<Data> {
+  const boundaries = dayBoundaries(days);
+  const [overview, usage, energy, rates] = await Promise.all([
+    getOverview(), getUsage(boundaries), getEnergy(boundaries), getRates(),
+  ]);
+  return { overview, usage, energy, rates };
+}
+
+function Desktop() {
+  const [view, setView] = useState<View>('overview');
+  const [days, setDays] = useState(30);
+  const [data, setData] = useState<Data | null>(null);
+  const [status, setStatus] = useState<AppStatus | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [working, setWorking] = useState(false);
+  // Only the newest request may change the page.
+  const latest = useRef(0);
+
+  const update = useCallback(async () => {
+    const request = ++latest.current;
+    try {
+      const next = await load(days);
+      if (request !== latest.current) return;
+      setData(next);
+      setFailure(null);
+    } catch (error) {
+      if (request === latest.current && !starting(error)) setFailure(explain(error));
+    }
+  }, [days]);
 
   useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
     let current = true;
-    getAppStatus().then(data => {
-      if (current) setView(data ? { state: 'ready', data } : { state: 'unavailable' });
-    }).catch(() => {
-      if (current) setView({ state: 'failed' });
-    });
-    return () => { current = false; };
-  }, [request]);
+    const poll = async () => {
+      if (!document.hidden) await update();
+      if (current) timer = setTimeout(poll, POLL_MS);
+    };
+    void poll();
+    return () => { current = false; clearTimeout(timer); };
+  }, [update]);
 
-  function refresh() {
-    setView({ state: 'loading' });
-    setRequest(previous => previous + 1);
-  }
+  useEffect(() => {
+    getAppStatus().then(setStatus).catch(() => undefined);
+  }, []);
 
-  return (
-    <main>
-      <header className="brand">
-        <span className="mark" aria-hidden="true"><i /><i /><i /></span>
-        <h1>TokenMeter</h1>
-      </header>
-      <section aria-labelledby="status-heading">
-        <h2 id="status-heading">Desktop status</h2>
-        <div role="status" aria-live="polite">
-          {view.state === 'loading' && <p>Reading desktop status…</p>}
-          {view.state === 'unavailable' && <p>Desktop connection unavailable. Open the TokenMeter desktop app to read its status.</p>}
-          {view.state === 'failed' && <p>TokenMeter could not read desktop status. Try again.</p>}
-          {view.state === 'ready' && <dl>
-            <div><dt>Application version</dt><dd><code>{view.data.version}</code></dd></div>
-            <div><dt>Build target</dt><dd><code>{view.data.buildTarget}</code></dd></div>
-            <div><dt>Providers</dt><dd><span className="provider">Not configured</span></dd></div>
-          </dl>}
+  const act = useCallback(async (work: () => Promise<unknown>) => {
+    setWorking(true);
+    setNotice(null);
+    try {
+      await work();
+    } catch (error) {
+      setNotice(explain(error));
+    }
+    await update();
+    setWorking(false);
+  }, [update]);
+
+  const save = (format: 'csv' | 'json') => act(async () => {
+    const name = await exportUsage(format, dayBoundaries(days));
+    setNotice(`Saved ${name} in your Downloads folder.`);
+  });
+
+  const paused = data?.overview.paused ?? false;
+  const problem = data?.overview.problem;
+  return <>
+    <header className="brand">
+      <span className="mark" aria-hidden="true"><i /><i /><i /></span>
+      <h1>TokenMeter</h1>
+      <nav aria-label="Views">
+        {(['overview', 'sources', 'rates'] as const).map(name => <button
+          key={name} type="button" className="tab" aria-current={view === name ? 'page' : undefined}
+          onClick={() => { setView(name); setNotice(null); }}
+        >{{ overview: 'Overview', sources: 'Sources', rates: 'Rates' }[name]}</button>)}
+      </nav>
+      {data && <div className="actions">
+        <button type="button" className="quiet" disabled={working} onClick={() => act(refreshSources)}>Refresh</button>
+        {data.overview.sources.some(s => s.state !== 'off') && <button type="button" className="quiet" disabled={working} onClick={() => act(() => setPaused(!paused))}>{paused ? 'Resume collecting' : 'Pause collecting'}</button>}
+      </div>}
+    </header>
+    <div role="status" aria-live="polite">
+      {notice && <p className="banner">{notice}</p>}
+      {paused && <p className="banner">Collecting is paused. Gateways still pass requests on, and those requests are not counted.</p>}
+      {!data && !failure && <p>Starting TokenMeter…</p>}
+    </div>
+    <div role="alert">
+      {(failure ?? problem) && <p className="banner warning"><span aria-hidden="true">!</span> {failure ?? problemText[problem!]}</p>}
+    </div>
+    {data && view === 'overview' && <>
+      <div className="filters">
+        <div role="group" aria-label="Period">
+          {ranges.map(range => <button key={range} type="button" className="tab" aria-pressed={days === range} onClick={() => setDays(range)}>Last {range} days</button>)}
         </div>
-        <button type="button" disabled={view.state === 'loading'} onClick={refresh}>Refresh status</button>
-      </section>
-    </main>
-  );
+        <div className="actions">
+          <button type="button" className="quiet" disabled={working} onClick={() => save('csv')}>Export CSV</button>
+          <button type="button" className="quiet" disabled={working} onClick={() => save('json')}>Export JSON</button>
+        </div>
+      </div>
+      <Overview overview={data.overview} usage={data.usage} energy={data.energy} onSources={() => setView('sources')} />
+    </>}
+    {data && view === 'sources' && <Sources sources={data.overview.sources} act={act} />}
+    {data && view === 'rates' && <Rates rates={data.rates} act={act} />}
+    {status && <footer>TokenMeter {status.version}, {status.buildTarget}</footer>}
+  </>;
+}
+
+export function App() {
+  return <main>
+    {isTauri() ? <Desktop /> : <p role="status">Open the TokenMeter desktop app to see your usage. This page has no connection to it.</p>}
+  </main>;
 }

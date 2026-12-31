@@ -1,13 +1,10 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-use tauri::webview::NewWindowResponse;
-use tauri::{Url, WebviewWindowBuilder};
-use tokenmeter_core::{AppStatus, foundation_status};
+mod backend;
 
-#[tauri::command]
-fn get_app_status() -> AppStatus {
-    foundation_status(env!("CARGO_PKG_VERSION"), env!("TAURI_ENV_TARGET_TRIPLE"))
-}
+use backend::Backend;
+use tauri::webview::NewWindowResponse;
+use tauri::{Manager, RunEvent, Url, WebviewWindowBuilder};
 
 fn allow_navigation(url: &Url, development: bool) -> bool {
     if !url.username().is_empty() || url.password().is_some() {
@@ -26,9 +23,11 @@ fn app_context<R: tauri::Runtime>() -> tauri::Context<R> {
 }
 
 fn main() {
-    tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![get_app_status])
+    let app = tauri::Builder::default()
+        .manage(Backend::default())
+        .invoke_handler(backend::handler())
         .setup(|app| {
+            backend::start(app.handle().clone())?;
             let window = app
                 .config()
                 .app
@@ -41,16 +40,18 @@ fn main() {
                 .build()?;
             Ok(())
         })
-        .run(app_context())
+        .build(app_context())
         .expect("could not start the TokenMeter desktop window");
+    app.run(|app, event| {
+        if let RunEvent::Exit = event {
+            app.state::<Backend>().stop();
+        }
+    });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tauri::ipc::CallbackFn;
-    use tauri::test::{INVOKE_KEY, get_ipc_response, mock_builder};
-    use tauri::webview::InvokeRequest;
 
     #[test]
     fn navigation_is_limited_to_the_application_and_dev_server() {
@@ -69,40 +70,5 @@ mod tests {
         ] {
             assert!(!allow_navigation(&blocked.parse().unwrap(), true));
         }
-    }
-
-    #[test]
-    fn status_ipc_is_available_only_to_the_local_main_window() {
-        let app = mock_builder()
-            .invoke_handler(tauri::generate_handler![get_app_status])
-            .build(app_context())
-            .unwrap();
-        let local_origin = if cfg!(windows) {
-            "http://tauri.localhost"
-        } else {
-            "tauri://localhost"
-        };
-        let window = |label| {
-            WebviewWindowBuilder::new(&app, label, Default::default())
-                .build()
-                .unwrap()
-        };
-        let request = |origin: &str| InvokeRequest {
-            cmd: "get_app_status".into(),
-            url: origin.parse().unwrap(),
-            callback: CallbackFn(0),
-            error: CallbackFn(1),
-            body: Default::default(),
-            headers: Default::default(),
-            invoke_key: INVOKE_KEY.into(),
-        };
-        let main = window("main");
-        let actual = get_ipc_response(&main, request(local_origin))
-            .unwrap()
-            .deserialize::<serde_json::Value>()
-            .unwrap();
-        assert_eq!(actual, serde_json::to_value(get_app_status()).unwrap());
-        assert!(get_ipc_response(&window("unprivileged"), request(local_origin)).is_err());
-        assert!(get_ipc_response(&main, request("https://example.invalid")).is_err());
     }
 }

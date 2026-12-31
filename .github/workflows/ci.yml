@@ -119,6 +119,9 @@ jobs:
           cargo clippy --workspace --all-targets --locked --target "$TARGET" -- -D warnings
           cargo test --workspace --locked --target "$TARGET"
 
+      - name: Check that every linked crate has a license notice
+        run: python .github/scripts/check_notices.py "$TARGET"
+
       - name: Test the credential store of the operating system
         if: runner.os != 'Linux'
         run: cargo test -p tokenmeter-service --lib --locked --target "$TARGET" -- --ignored

@@ -1,0 +1,68 @@
+/** Invented replies in the exact form of the native service. For tests only. */
+const total = (known: number | null, unknownEvents = 0) => ({ known: known === null ? null : String(known), unknownEvents });
+
+const off = (name: string) => ({
+  name, state: 'off', lastSuccessMs: null as number | null, filesRemaining: 0, filesFailed: 0, filesCompressed: 0,
+  filesWithoutUsage: 0, linesRejected: 0, linesOversized: 0, gateway: null as object | null,
+  quota: null as object | null, sensors: [] as object[],
+});
+
+const names = ['claudeHistory', 'claudeQuota', 'codexHistory', 'ollama', 'lmStudio', 'telemetry'];
+
+export const emptyOverview = () => ({ problem: null as string | null, paused: false, sources: names.map(off) });
+
+export function busyOverview(now = Date.now()) {
+  const overview = emptyOverview();
+  const [claude, quota, codex, ollama, , telemetry] = overview.sources;
+  Object.assign(claude, { state: 'active', lastSuccessMs: now - 20_000, linesOversized: 1 });
+  Object.assign(codex, { state: 'importing', lastSuccessMs: now, filesRemaining: 12, filesCompressed: 3, filesWithoutUsage: 2 });
+  Object.assign(ollama, {
+    state: 'active',
+    gateway: { running: true, address: 'http://127.0.0.1:50123', runtime: 'http://127.0.0.1:11434', refused: 1, unread: 0, unreachable: 2, lost: 0 },
+  });
+  Object.assign(quota, {
+    state: 'active', lastSuccessMs: now,
+    quota: {
+      command: "'C:/Synthetic/tokenmeter-claude.exe' capture 'C:/Synthetic/data' 'synthetic-id'",
+      reading: {
+        five_hour: { availability: 'available', used_scale4: 125_000, reset_at_ms: now + 7_200_000, received_at_ms: now - 180_000, stale: false },
+        seven_day: { availability: 'available', used_scale4: 634_000, reset_at_ms: now + 259_200_000, received_at_ms: now - 180_000, stale: true },
+      },
+    },
+  });
+  Object.assign(telemetry, { state: 'active', lastSuccessMs: now, sensors: [{ component: 'nvidia_board', powerMilliwatts: 21_300, readable: true }] });
+  return overview;
+}
+
+function row(source: string, model: string | null, bucket: number | null, requests: number, input: number, output: number) {
+  return {
+    source, model, bucket, requests, incomplete: 0, excluded: 0,
+    input: total(input), output: total(output), cacheRead: total(Math.round(input * 0.7)),
+    cacheWrite: total(source === 'ollama' ? null : Math.round(input * 0.1), source === 'ollama' ? requests : 0),
+    reasoning: total(source === 'codexHistory' ? Math.round(output * 0.4) : null, source === 'codexHistory' ? 0 : requests),
+    total: total(input + output),
+  };
+}
+
+export function usage(boundaries: number[]) {
+  const rows = boundaries.slice(1).flatMap((_, bucket) => {
+    const wave = Math.abs(Math.sin(bucket * 1.7));
+    if (bucket % 7 === 5) return [];
+    return [
+      row('claudeHistory', 'synthetic-large', bucket, 40 + bucket, Math.round(900_000 * wave) + 50_000, 21_000),
+      row('codexHistory', 'synthetic-code', bucket, 12, Math.round(400_000 * wave) + 9_000, 14_000),
+      ...(bucket % 3 ? [row('ollama', 'synthetic-local:8b', bucket, 5, Math.round(160_000 * wave) + 1_000, 6_000)] : []),
+    ];
+  });
+  return { boundaries, rows: [...rows, row('claudeHistory', 'synthetic-large', null, 3, 100, 5)] };
+}
+
+export const energy = (boundaries: number[]) => boundaries.slice(1).flatMap((_, bucket) => bucket % 7 === 5 ? [] : [{
+  sensor: 0, group: 0, kind: 'gpu', bucket, microwattHours: String(180_000_000 + bucket * 9_000_000),
+  coveredSeconds: 30_000, costs: [{ currency: 'USD', micros: String(27_000 + bucket * 1350) }], unpricedMicrowattHours: '0',
+}]);
+
+export const rates = [
+  { series: 'local', currency: 'USD', microsPerKwh: '150000', fromMs: Date.UTC(2026, 0, 5), taxes: 'included' },
+];
+export const status = { appName: 'TokenMeter', version: '0.0.0-test', buildTarget: 'synthetic-target' };

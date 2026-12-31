@@ -1,0 +1,77 @@
+import type { Problem, SourceName, Total } from './desktop';
+
+export const sourceLabels: Record<SourceName, string> = {
+  claudeHistory: 'Claude Code',
+  claudeQuota: 'Claude Code allowance',
+  codexHistory: 'Codex',
+  ollama: 'Ollama',
+  lmStudio: 'LM Studio',
+  telemetry: 'Power sensors',
+};
+
+export const problemText: Record<Problem, string> = {
+  profile: 'TokenMeter cannot read its settings, or they do not match its database. Nothing was changed. Restore both files from the same backup to continue.',
+  secretStore: 'TokenMeter cannot use the credential store of this computer, or its key is missing. Collection is stopped. Unlock the credential store, then choose Refresh.',
+  inUse: 'Another TokenMeter window is already open. Use that one, or close it first.',
+  storage: 'TokenMeter could not read or write its data. Check that the disk has free space, then try again.',
+  busy: 'The database is busy. Try again in a moment.',
+  random: 'The operating system did not provide random data. Restart the computer, then try again.',
+  invalidInput: 'TokenMeter did not accept that value. Check it, then try again.',
+  notRunning: 'TokenMeter is still starting.',
+  rateOrder: 'The start must be later than the start of the current rate, and not in the future.',
+  export: 'TokenMeter could not save the file in your Downloads folder.',
+};
+
+/** Local midnights: `days` complete buckets that end with today. */
+export function dayBoundaries(days: number, now = new Date()): number[] {
+  return Array.from({ length: days + 1 }, (_, index) =>
+    new Date(now.getFullYear(), now.getMonth(), now.getDate() - days + 1 + index).getTime());
+}
+
+export const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+export const moment = (ms: number) => new Date(ms).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+export const exact = (value: bigint | number) => value.toLocaleString();
+export const compact = (value: bigint | number) =>
+  new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(value);
+
+export function ago(ms: number, now = Date.now()): string {
+  const minutes = Math.round((now - ms) / 60_000);
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  return hours < 48 ? `${hours} h ago` : `${Math.round(hours / 24)} days ago`;
+}
+
+export function duration(seconds: number): string {
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes} min`;
+  return minutes < 1440 && minutes % 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : `${exact(Math.floor(minutes / 60))} h`;
+}
+
+export function wattHours(microwattHours: bigint): string {
+  const value = Number(microwattHours) / 1e6;
+  const digits = (n: number) => n.toLocaleString(undefined, { maximumSignificantDigits: 3 });
+  return value >= 1000 ? `${digits(value / 1000)} kWh` : `${digits(value)} Wh`;
+}
+
+export function money(micros: bigint, currency: string): string {
+  const value = Number(micros) / 1e6;
+  const small = value > 0 && value < 0.01;
+  return new Intl.NumberFormat(undefined, { style: 'currency', currency, ...(small && { maximumSignificantDigits: 2 }) }).format(value);
+}
+
+/** Known values add up. Unknown ones are counted and never become zero. */
+export function addTotals(totals: Total[]): Total {
+  return totals.reduce<Total>((sum, next) => ({
+    known: next.known === null ? sum.known : (sum.known ?? 0n) + next.known,
+    unknownEvents: sum.unknownEvents + next.unknownEvents,
+  }), { known: null, unknownEvents: 0 });
+}
+
+export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+
+export function groupBy<T>(items: T[], key: (item: T) => string): Map<string, T[]> {
+  const groups = new Map<string, T[]>();
+  for (const item of items) groups.set(key(item), [...groups.get(key(item)) ?? [], item]);
+  return groups;
+}

@@ -1,23 +1,117 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { count, flag, instant, list, nullable, oneOf, record, text, whole, type Check, type Shape } from './shape';
 
-export interface AppStatus {
-  appName: 'TokenMeter';
-  version: string;
-  buildTarget: string;
-  providerStatus: 'notConfigured';
+export { isTauri };
+
+const sourceName = oneOf('claudeHistory', 'claudeQuota', 'codexHistory', 'ollama', 'lmStudio', 'telemetry');
+const problem = oneOf('profile', 'secretStore', 'inUse', 'storage', 'busy', 'random', 'invalidInput', 'notRunning', 'rateOrder', 'export');
+
+const appStatus = record({ appName: oneOf('TokenMeter'), version: text, buildTarget: text });
+
+const quotaWindow = record({
+  availability: oneOf('available', 'partial', 'unavailable'),
+  /** Percentage points times 10,000. */
+  used_scale4: nullable(count),
+  reset_at_ms: nullable(instant),
+  received_at_ms: instant,
+  stale: flag,
+});
+
+const sourceView = record({
+  name: sourceName,
+  state: oneOf('off', 'active', 'importing', 'paused', 'folderMissing', 'unsupported', 'error'),
+  lastSuccessMs: nullable(instant),
+  filesRemaining: count,
+  filesFailed: count,
+  filesCompressed: count,
+  filesWithoutUsage: count,
+  linesRejected: count,
+  linesOversized: count,
+  gateway: nullable(record({
+    running: flag, address: text, runtime: text,
+    refused: count, unread: count, unreachable: count, lost: count,
+  })),
+  quota: nullable(record({
+    command: nullable(text),
+    reading: nullable(record({ five_hour: nullable(quotaWindow), seven_day: nullable(quotaWindow) })),
+  })),
+  sensors: list(record({ component: text, powerMilliwatts: nullable(count), readable: flag })),
+});
+
+const overview = record({ problem: nullable(problem), paused: flag, sources: list(sourceView) });
+
+const total = record({ known: nullable(whole), unknownEvents: count });
+const usageRow = record({
+  source: sourceName, model: nullable(text), bucket: nullable(count),
+  requests: count, incomplete: count, excluded: count,
+  input: total, output: total, cacheRead: total, cacheWrite: total, reasoning: total, total,
+});
+const usage = record({ boundaries: list(instant), rows: list(usageRow) });
+
+const energy = list(record({
+  sensor: count, group: count, kind: text, bucket: count,
+  microwattHours: whole, coveredSeconds: count,
+  costs: list(record({ currency: text, micros: whole })),
+  unpricedMicrowattHours: whole,
+}));
+
+const rates = list(record({
+  series: oneOf('local', 'cloud'), currency: text, microsPerKwh: whole, fromMs: instant,
+  taxes: oneOf('included', 'excluded', 'unknown'),
+}));
+
+export type AppStatus = Shape<typeof appStatus>;
+export type SourceName = Shape<typeof sourceName>;
+export type Problem = Shape<typeof problem>;
+export type Overview = Shape<typeof overview>;
+export type SourceView = Shape<typeof sourceView>;
+export type QuotaWindow = Shape<typeof quotaWindow>;
+export type Total = Shape<typeof total>;
+export type UsageRow = Shape<typeof usageRow>;
+export type Usage = Shape<typeof usage>;
+export type Energy = Shape<typeof energy>[number];
+export type Rate = Shape<typeof rates>[number];
+export interface RateInput {
+  series: Rate['series'];
+  currency: string;
+  pricePerKwh: string;
+  taxes: Rate['taxes'];
+  fromMs: number | null;
 }
 
-function isAppStatus(value: unknown): value is AppStatus {
-  if (!value || typeof value !== 'object') return false;
-  return 'appName' in value && value.appName === 'TokenMeter'
-    && 'version' in value && typeof value.version === 'string' && value.version.length > 0
-    && 'buildTarget' in value && typeof value.buildTarget === 'string' && value.buildTarget.length > 0
-    && 'providerStatus' in value && value.providerStatus === 'notConfigured';
+/** A failed command with its fixed code, or null when the reply made no sense. */
+export class DesktopError extends Error {
+  constructor(readonly problem: Problem | null) {
+    super('The desktop command failed');
+  }
 }
 
-export async function getAppStatus(): Promise<AppStatus | null> {
-  if (!isTauri()) return null;
-  const response = await invoke<unknown>('get_app_status');
-  if (!isAppStatus(response)) throw new Error('Invalid application status');
-  return response;
+async function call<T>(command: string, check: Check<T>, input?: Record<string, unknown>): Promise<T> {
+  let reply: unknown;
+  try {
+    reply = await (input ? invoke<unknown>(command, input) : invoke<unknown>(command));
+  } catch (error) {
+    let known: Problem | null = null;
+    try { known = problem(error); } catch { /* Never show or keep an unexpected error text. */ }
+    throw new DesktopError(known);
+  }
+  try {
+    return check(reply);
+  } catch {
+    throw new DesktopError(null);
+  }
 }
+const nothing: Check<void> = () => undefined;
+
+export const getAppStatus = () => call('get_app_status', appStatus);
+export const getOverview = () => call('get_overview', overview);
+export const getUsage = (boundaries: number[]) => call('get_usage', usage, { boundaries });
+export const getEnergy = (boundaries: number[]) => call('get_energy', energy, { boundaries });
+export const getRates = () => call('get_rates', rates);
+export const getGatewayToken = (source: SourceName) => call('get_gateway_token', text, { source });
+export const setSourceEnabled = (source: SourceName, enabled: boolean) => call('set_source_enabled', nothing, { source, enabled });
+export const setPaused = (paused: boolean) => call('set_paused', nothing, { paused });
+export const refreshSources = () => call('refresh_sources', nothing);
+export const setRate = (rate: RateInput) => call('set_rate', nothing, { rate });
+export const exportUsage = (format: 'csv' | 'json', boundaries: number[]) => call('export_usage', text, { format, boundaries });
+export const deleteHistory = (source: SourceName) => call('delete_history', count, { source });

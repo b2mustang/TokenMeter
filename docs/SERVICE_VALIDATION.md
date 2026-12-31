@@ -38,8 +38,16 @@ These cadences are provisional and wait for the owner's decision: logs and quota
 
 `keyring-core` 1.1.1 with one native store per platform (`windows-native-keyring-store` 1.1.0, `apple-native-keyring-store` 1.0.3, `dbus-secret-service-keyring-store` 1.1.0). The `keyring` crate itself was not used because its newest version is a prerelease. All additions are MIT or Apache-2.0, except `subtle` (BSD-3-Clause, Linux). On 2026-12-30 GitHub listed no advisory that affects any of the 29 added package versions.
 
+## Window
+
+The overview shows tokens and requests for the last 7, 30 or 90 local days, by day and by model, next to Claude Code's allowance and measured energy. Each of these stays separate. Unreported counts appear as a dash with the number of requests affected. Each sensor has its own total and chart. Every chart can be read with the keyboard and as a table. The four source colors passed an automated check for contrast and color blindness on the window's background.
+
+The cloud rate is stored and editable but changes no result yet, because TokenMeter has no published energy figure for cloud models.
+
 ## Evidence
 
 Thirteen tests drive the whole service against synthetic logs, a synthetic runtime and an in-memory credential store. They cover each statement above that concerns consent, pause, restart, archiving, replacement, a locked or lost key, a second copy, deletion and exports, and they check that prompt, reply, path, key and token markers are absent from every file written. Ten deliberate breakages were each caught by a test.
 
 CI also writes, replaces and deletes one synthetic entry in the real credential store on Windows and macOS. The Linux Secret Service has not been tested, because the runner has none. No real log folder has been read by this service.
+
+Two tests drive the commands through the real permission system. They show that each command is refused for another window and for a remote page, and that unknown sources and values are rejected. Eighteen tests drive the window with synthetic replies. On Windows, a development build was started with every source off: the first screen appeared, an unknown source was refused, no database was created and the window closed normally. That run used no real source.

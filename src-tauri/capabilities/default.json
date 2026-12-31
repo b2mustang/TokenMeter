@@ -1,6 +1,19 @@
 {
   "identifier": "main-status",
-  "description": "The local main window can read the application build and provider status.",
+  "description": "The local main window can read sanitized totals and change the user's own choices. It cannot name a file or a network address.",
   "windows": ["main"],
-  "permissions": ["allow-get-app-status"]
+  "permissions": [
+    "allow-get-app-status",
+    "allow-get-overview",
+    "allow-set-source-enabled",
+    "allow-set-paused",
+    "allow-refresh-sources",
+    "allow-get-gateway-token",
+    "allow-get-usage",
+    "allow-get-energy",
+    "allow-get-rates",
+    "allow-set-rate",
+    "allow-export-usage",
+    "allow-delete-history"
+  ]
 }

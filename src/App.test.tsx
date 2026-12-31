@@ -1,17 +1,31 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
-import type { AppStatus } from './lib/desktop';
+import { ticks } from './components/ColumnChart';
+import { addTotals, dayBoundaries, duration } from './lib/format';
+import { whole } from './lib/shape';
+import * as synthetic from './test/synthetic';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), isTauri: vi.fn() }));
 
-const syntheticStatus: AppStatus = {
-  appName: 'TokenMeter',
-  version: '0.0.0-test',
-  buildTarget: 'synthetic-target',
-  providerStatus: 'notConfigured',
-};
+type Arguments = Record<string, unknown> & { boundaries: number[] };
+type Replies = Record<string, (input: Arguments) => unknown>;
+const calls = (command: string) => vi.mocked(invoke).mock.calls.filter(call => call[0] === command).map(call => call[1]);
+
+/** Answer each command as the native service would. */
+function service(replies: Replies = {}) {
+  const all: Replies = {
+    get_app_status: () => synthetic.status,
+    get_overview: () => synthetic.busyOverview(),
+    get_usage: ({ boundaries }) => synthetic.usage(boundaries),
+    get_energy: ({ boundaries }) => synthetic.energy(boundaries),
+    get_rates: () => synthetic.rates,
+    ...replies,
+  };
+  vi.mocked(invoke).mockImplementation(async (command, input) => (all[command] ?? (() => null))(input as Arguments));
+}
+const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -19,45 +33,189 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-describe('desktop status', () => {
-  it('waits for native status before displaying any provider state', () => {
-    vi.mocked(invoke).mockReturnValue(new Promise(() => {}));
-    render(<App />);
-    expect(screen.getByRole('status').textContent).toContain('Reading desktop status');
-    expect(screen.queryByText('Not configured')).toBeNull();
-  });
-
-  it('renders the typed reply from the argument-free status command', async () => {
-    vi.mocked(invoke).mockResolvedValue(syntheticStatus);
-    render(<App />);
-    await screen.findByText(syntheticStatus.buildTarget);
-    expect(screen.getByText(syntheticStatus.version)).toBeDefined();
-    expect(screen.getByText('Not configured')).toBeDefined();
-    expect(invoke).toHaveBeenCalledWith('get_app_status');
-  });
-
-  it('explains a missing desktop bridge without invoking it', async () => {
+describe('starting', () => {
+  it('explains a missing desktop bridge without calling it', () => {
     vi.mocked(isTauri).mockReturnValue(false);
     render(<App />);
-    await screen.findByText(/desktop connection unavailable/i);
+    expect(screen.getByRole('status').textContent).toMatch(/open the tokenmeter desktop app/i);
     expect(invoke).not.toHaveBeenCalled();
-    expect(screen.queryByText('Not configured')).toBeNull();
   });
 
-  it('can retry after an IPC failure without exposing the raw error', async () => {
-    vi.mocked(invoke).mockRejectedValueOnce(new Error('synthetic-private-detail')).mockResolvedValueOnce(syntheticStatus);
+  it('waits for the service and shows no figure before it answers', async () => {
+    service({ get_overview: () => Promise.reject('notRunning') });
     render(<App />);
-    await screen.findByText(/could not read desktop status/i);
-    expect(screen.queryByText(/synthetic-private-detail/)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh status' }));
-    await screen.findByText(syntheticStatus.buildTarget);
-    expect(invoke).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(calls('get_overview').length).toBe(1));
+    expect(screen.getByRole('status').textContent).toContain('Starting');
+    expect(screen.getByRole('alert').textContent).toBe('');
+    expect(screen.queryByText('Tokens')).toBeNull();
   });
 
-  it('rejects an unknown native provider state', async () => {
-    vi.mocked(invoke).mockResolvedValue({ ...syntheticStatus, providerStatus: 'invented' });
+  it('asks for a choice of sources while everything is off', async () => {
+    service({
+      get_overview: synthetic.emptyOverview, get_usage: ({ boundaries }) => ({ boundaries, rows: [] }),
+      get_energy: () => [], get_rates: () => [],
+    });
     render(<App />);
-    await screen.findByText(/could not read desktop status/i);
-    expect(screen.queryByText('Not configured')).toBeNull();
+    await screen.findByText(/every source is off until you turn it on/i);
+    expect(screen.queryByText('Tokens')).toBeNull();
+    expect(screen.queryByRole('button', { name: /pause/i })).toBeNull();
+    click('Choose sources');
+    click('Turn on Codex');
+    await waitFor(() => expect(calls('set_source_enabled')).toEqual([{ source: 'codexHistory', enabled: true }]));
+  });
+
+  it.each([
+    ['a known code', 'secretStore', /cannot use the credential store/i],
+    ['an unexpected error', new Error('synthetic-private-detail'), /could not read its data/i],
+  ])('explains %s without showing raw text', async (_, error, message) => {
+    service({ get_usage: () => Promise.reject(error) });
+    render(<App />);
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(message));
+    expect(document.body.textContent).not.toContain('synthetic-private-detail');
+  });
+
+  it.each([
+    ['an unknown state', () => ({ ...synthetic.emptyOverview(), sources: [{ ...synthetic.emptyOverview().sources[0], state: 'invented' }] })],
+    ['a missing field', () => ({ problem: null, sources: [] })],
+  ])('rejects %s', async (_, reply) => {
+    service({ get_overview: reply });
+    render(<App />);
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/could not read its data/i));
+  });
+});
+
+describe('overview', () => {
+  it('shows totals and never turns an unreported count into zero', async () => {
+    service({
+      get_energy: () => [],
+      get_usage: ({ boundaries }) => {
+        const [row] = synthetic.usage(boundaries).rows;
+        const none = { known: null, unknownEvents: 2 };
+        return { boundaries, rows: [
+          { ...row, requests: 2, input: none, output: { known: '0', unknownEvents: 0 }, total: none },
+          { ...row, model: 'synthetic-exact', total: { known: '9007199254740993', unknownEvents: 1 } },
+        ] };
+      },
+    });
+    render(<App />);
+    const table = await screen.findByRole('table');
+    const cells = within(within(table).getByRole('row', { name: /synthetic-large/ })).getAllByRole('cell').map(c => c.textContent);
+    expect(cells[1]).toBe('–');
+    expect(cells[4]).toBe('0');
+    expect(cells[6]).toBe('–');
+    // Larger than a JavaScript number can hold exactly.
+    expect(within(table).getByRole('row', { name: /synthetic-exact/ }).textContent).toContain('9,007,199,254,740,993');
+    expect(screen.getByText('3 requests reported no total')).toBeDefined();
+  });
+
+  it('keeps allowance, energy and tokens apart and says what each covers', async () => {
+    service();
+    render(<App />);
+    await screen.findByText('12.5% used');
+    expect(screen.getByText(/this reading is out of date/i)).toBeDefined();
+    expect(screen.getByText(/do not say which account/i)).toBeDefined();
+    expect(screen.getByText('Graphics energy').parentElement?.textContent).toMatch(/kWh.*at your local rate.*Measured for .* of /);
+    expect(screen.getByText(/not only AI work/)).toBeDefined();
+    expect(screen.getByText(/3 requests without a recorded time are not shown/)).toBeDefined();
+  });
+
+  it('offers every chart value by keyboard and as a table', async () => {
+    service();
+    render(<App />);
+    const chart = await screen.findByRole('img', { name: /tokens by day/i });
+    fireEvent.keyDown(chart, { key: 'Home' });
+    const shown = document.querySelector('.tooltip')!;
+    expect(shown.textContent).toContain('71,000Claude Code');
+    expect(shown.textContent).toContain('94,000Total');
+    fireEvent.keyDown(chart, { key: 'Escape' });
+    expect(document.querySelector('.tooltip')).toBeNull();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Show table' })[0]);
+    expect(screen.getAllByRole('row').some(r => r.textContent?.endsWith('71,00023,000–94,000'))).toBe(true);
+  });
+
+  it('requests whole local days for the chosen period and exports the same period', async () => {
+    service({ export_usage: () => 'synthetic.csv' });
+    render(<App />);
+    await screen.findByText('Tokens by day');
+    expect(calls('get_usage')[0]).toEqual({ boundaries: dayBoundaries(30) });
+    click('Last 7 days');
+    await waitFor(() => expect(calls('get_usage').at(-1)).toEqual({ boundaries: dayBoundaries(7) }));
+    click('Export CSV');
+    await screen.findByText('Saved synthetic.csv in your Downloads folder.');
+    expect(calls('export_usage')).toEqual([{ format: 'csv', boundaries: dayBoundaries(7) }]);
+  });
+
+  it('pauses, and warns when the key is unavailable while history stays visible', async () => {
+    service({ get_overview: () => ({ ...synthetic.busyOverview(), paused: true, problem: 'secretStore' }) });
+    render(<App />);
+    await screen.findByText(/collecting is paused/i);
+    expect(screen.getByRole('alert').textContent).toMatch(/collection is stopped/i);
+    expect(screen.getByText('Tokens by day')).toBeDefined();
+    click('Resume collecting');
+    await waitFor(() => expect(calls('set_paused')).toEqual([{ paused: false }]));
+  });
+});
+
+describe('sources and rates', () => {
+  it('shows gaps, asks for a token only on request, and confirms a deletion', async () => {
+    service({ get_gateway_token: () => 'synthetic-token', delete_history: () => 4 });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Sources' }));
+    expect(screen.getByText('2 sessions only have a running total, which cannot be assigned to requests.')).toBeDefined();
+    expect(screen.getByText('2 requests could not reach the local server.')).toBeDefined();
+    expect(screen.getByText(/Importing, 12 files left/)).toBeDefined();
+    expect(calls('get_gateway_token')).toEqual([]);
+    click('Show access token');
+    expect(await screen.findByDisplayValue('synthetic-token')).toBeDefined();
+    click('Delete Codex history');
+    expect(calls('delete_history')).toEqual([]);
+    click('Keep it');
+    click('Delete Codex history');
+    click('Delete history');
+    await waitFor(() => expect(calls('delete_history')).toEqual([{ source: 'codexHistory' }]));
+  });
+
+  it('edits local and cloud rates separately and explains a refused rate', async () => {
+    const refuse = vi.fn().mockRejectedValueOnce('rateOrder').mockResolvedValue(null);
+    service({ set_rate: refuse });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Rates' }));
+    const cloud = screen.getByRole('region', { name: 'Cloud electricity rate' });
+    expect(within(screen.getByRole('region', { name: 'Local electricity rate' })).getByText('$0.15 per kWh')).toBeDefined();
+    expect(within(cloud).getByText('No rate set.')).toBeDefined();
+    fireEvent.change(within(cloud).getByLabelText('Price per kWh'), { target: { value: '0,08' } });
+    fireEvent.change(within(cloud).getByLabelText('Currency'), { target: { value: 'eur' } });
+    fireEvent.submit(cloud.querySelector('form')!);
+    await screen.findByText(/start must be later/i);
+    expect(calls('set_rate')).toEqual([{ rate: { series: 'cloud', currency: 'EUR', pricePerKwh: '0.08', taxes: 'unknown', fromMs: null } }]);
+  });
+});
+
+describe('numbers', () => {
+  it('adds known values and counts unknown ones', () => {
+    expect(addTotals([])).toEqual({ known: null, unknownEvents: 0 });
+    expect(addTotals([{ known: null, unknownEvents: 2 }, { known: 0n, unknownEvents: 0 }])).toEqual({ known: 0n, unknownEvents: 2 });
+    for (const bad of ['-1', '1.5', '', '1e3', 5, null]) expect(() => whole(bad)).toThrow();
+  });
+
+  it('rounds durations without hiding short ones', () => {
+    expect([90, 5400, 7200, 780_000, 2_592_000].map(duration)).toEqual(['2 min', '1 h 30 min', '2 h', '216 h', '720 h']);
+  });
+
+  it('uses round axis steps that reach the highest value', () => {
+    expect(ticks(0)).toEqual([0]);
+    for (const max of [1, 7, 94, 1_000, 123_456, 9.9e9]) {
+      const steps = ticks(max);
+      expect(steps.at(-1)).toBeGreaterThanOrEqual(max);
+      expect(steps.length).toBeGreaterThanOrEqual(3);
+      expect(steps.length).toBeLessThanOrEqual(6);
+    }
+  });
+
+  it('starts each bucket at local midnight and ends after today', () => {
+    const edges = dayBoundaries(90, new Date(2026, 2, 30, 15));
+    expect(edges.length).toBe(91);
+    expect(edges.every(ms => new Date(ms).getHours() === 0)).toBe(true);
+    expect(new Date(edges.at(-1)!)).toEqual(new Date(2026, 2, 31));
   });
 });

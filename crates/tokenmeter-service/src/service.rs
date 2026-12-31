@@ -54,6 +54,8 @@ pub enum ServiceError {
     Busy,
     Random,
     InvalidInput,
+    /// The service is still starting, or has stopped.
+    NotRunning,
     /// A rate must start after the current one, and not in the future.
     RateOrder,
     Export,
@@ -138,7 +140,7 @@ pub struct Service {
     secrets: Arc<dyn SecretStore>,
     state: Arc<Mutex<State>>,
     signal: Sender<Signal>,
-    worker: Option<JoinHandle<()>>,
+    worker: Mutex<Option<JoinHandle<()>>>,
 }
 
 fn now_ms() -> i64 {
@@ -649,7 +651,7 @@ impl Service {
             secrets,
             state,
             signal,
-            worker,
+            worker: Mutex::new(worker),
         }
     }
 
@@ -1079,12 +1081,29 @@ impl Service {
     }
 }
 
-impl Drop for Service {
-    fn drop(&mut self) {
+impl Service {
+    /// Store what was observed so far, end the collector and close the database.
+    /// Safe to repeat.
+    pub fn stop(&self) {
         self.wake(Signal::Stop);
-        if let Some(worker) = self.worker.take() {
+        let worker = self
+            .worker
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(worker) = worker {
             let _ = worker.join();
         }
+        let mut state = lock(&self.state);
+        state.problem = Some(ServiceError::NotRunning);
+        state.store = None;
+        state.lock = None;
+    }
+}
+
+impl Drop for Service {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 

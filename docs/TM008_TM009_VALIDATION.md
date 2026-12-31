@@ -1,6 +1,6 @@
 # Ollama and LM Studio collection and validation
 
-`tokenmeter-gateway` is an opt-in local gateway shared by both runtimes. A client counts only if it is pointed at the gateway. The gateway forwards each request to one approved local runtime, returns the response unchanged as it arrives, and reads token counters, durations and the model name from a copy in memory. It never stores prompt or response text. The desktop does not start it yet.
+`tokenmeter-gateway` is an opt-in local gateway shared by both runtimes. A client counts only if it is pointed at the gateway. The gateway forwards each request to one approved local runtime, returns the response unchanged as it arrives, and reads token counters, durations and the model name from a copy in memory. It never stores prompt or response text. The desktop starts it only when the user turns on Ollama or LM Studio. See [Collection service and validation](SERVICE_VALIDATION.md).
 
 ## Boundary
 

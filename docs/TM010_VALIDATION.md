@@ -1,6 +1,6 @@
 # Hardware telemetry and validation
 
-`tokenmeter-telemetry` reads power sensors that the operating system or driver already exposes to a normal user. It installs nothing and asks for no elevated permission. The desktop does not start it yet.
+`tokenmeter-telemetry` reads power sensors that the operating system or driver already exposes to a normal user. It installs nothing and asks for no elevated permission. The desktop starts it only when the user turns on power sensors. See [Collection service and validation](SERVICE_VALIDATION.md).
 
 ## Sensors
 

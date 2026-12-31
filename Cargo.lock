@@ -3725,6 +3725,8 @@ dependencies = [
  "tauri-build",
  "tokenmeter-claude",
  "tokenmeter-core",
+ "tokenmeter-service",
+ "uuid",
 ]
 
 [[package]]

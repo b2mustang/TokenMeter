@@ -1,5 +1,21 @@
+/// Every command needs its own entry here and in `capabilities/default.json`.
+const COMMANDS: &[&str] = &[
+    "get_app_status",
+    "get_overview",
+    "set_source_enabled",
+    "set_paused",
+    "refresh_sources",
+    "get_gateway_token",
+    "get_usage",
+    "get_energy",
+    "get_rates",
+    "set_rate",
+    "export_usage",
+    "delete_history",
+];
+
 fn main() {
-    let manifest = tauri_build::AppManifest::new().commands(&["get_app_status"]);
+    let manifest = tauri_build::AppManifest::new().commands(COMMANDS);
     let attributes = tauri_build::Attributes::new().app_manifest(manifest);
     tauri_build::try_build(attributes).expect("could not build the desktop application manifest");
 }
