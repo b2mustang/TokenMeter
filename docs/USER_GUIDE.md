@@ -71,6 +71,23 @@ If a client streams through `/v1/chat/completions` or `/v1/completions`, let it 
 
 Gaps, such as lines that could not be read, are listed with each source under **Sources**.
 
+## Tasks
+
+Under **Tasks** you can measure how many tokens a piece of work takes.
+
+1. Enter a name and choose **Start task**. TokenMeter shows the running task on every page.
+2. Do the work.
+3. Choose **Stop task**.
+
+Each task then shows its tokens, requests, models, running time and estimated API price, and the electricity if power sensors are on. **Export CSV** and **Export JSON** save all tasks in your Downloads folder.
+
+- A task counts everything that TokenMeter records on this computer between start and stop. Other AI work at the same time is included.
+- Only one task runs at a time. Starting another one stops it.
+- To go on with an earlier task, choose **Continue this task** or enter its name again. The time in between does not count.
+- A task keeps running while TokenMeter is closed. Usage from logs is still counted afterwards. Ollama, LM Studio and power sensors are measured only while TokenMeter runs.
+- A request belongs to the task that runs when its answer ends. If you stop a task in the middle of an answer, that request is left out.
+- Deleting a task leaves the recorded usage alone. Deleting the history of a source also removes it from your tasks.
+
 ## Background and alerts
 
 Under **Settings** you can keep TokenMeter collecting after you close the window. On Windows and macOS its icon then stays in the taskbar or menu bar, and **Quit TokenMeter** is in its menu. On Linux, start TokenMeter again to see the window. To quit there, turn the setting off and close the window.

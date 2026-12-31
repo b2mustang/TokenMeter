@@ -26,12 +26,19 @@ Windows x64, Linux x64 and macOS Apple Silicon (arm64). Declare supported OS/run
 | FR-10 | Data management | SQLite, restart persistence, deduplication, sanitized CSV/JSON export and user-controlled history deletion. |
 | FR-11 | Privacy and security | Explicit collection consent, least privilege, no raw prompts/responses/secrets in logs, storage or exports. OS credential store for app-owned secrets if needed. No third-party credential harvesting, unsupported auth, quota mutation or system-wide interception. |
 | FR-12 | Distribution | Installable complete MVP for all three approved targets; tests and capability coverage matrix, security and license review. |
+| FR-13 | Task statistics | The user names a task, starts and stops it, and can continue it later. TokenMeter reports the tokens, models, API estimate and measured local energy recorded on that computer in between, also as an export, and says that other work at the same time is included. |
+| FR-14 | Company reports | Off until someone turns it on. In a closed network, each installation reports its token counts per day and model under a name entered in Settings, and one TokenMeter shows them by person and model. No prompts, replies, paths or account identifiers. First through a shared folder, then through a report server inside the network. |
+| FR-15 | Shared model server | A TokenMeter in front of the company's own Ollama or LM Studio server counts tokens by person through personal access keys. |
+
+FR-13 to FR-15 were added by the owner on 2026-12-31. The owner has not decided whether v0.1.0 waits for them, so they are not release gates yet.
 
 ## Coverage rules
 
 Coding-tool logs do not prove entire Claude or ChatGPT account token history. Display source and coverage; no browser scraping or session credential reuse. Quota units may be percent, credits or tokens; do not fabricate an absolute remaining token count. Expose stale, unsupported, unconfigured, permission denied and error status instead of zero. A stale or unavailable Claude quota is a legitimate runtime state but does not satisfy initial release acceptance.
 
-Local collection is opt-in, loopback-only and limited to approved sources; no remote gateway or automatic interception. No prompt/response storage.
+Local collection is opt-in, loopback-only and limited to approved sources; no automatic interception. No prompt/response storage.
+
+The owner approved two exceptions to loopback-only on 2026-12-31, both for closed networks: the report server (FR-14) and the gateway in front of a shared model server (FR-15). Neither is part of the desktop's default behavior. Someone has to set each one up on purpose, every person needs an own key, and traffic must not cross the network unprotected without an explicit choice. The desktop's own gateways stay on loopback.
 
 ## Release gates — all mandatory
 
@@ -45,4 +52,4 @@ No separate feasibility release. Internal technical spikes and test builds may b
 
 ## Deferred or open implementation choices
 
-Mobile, cloud sync, additional providers, ordinary browser chat collection, remote gateway, multi-host grouping, advanced benchmarking and unsupported architectures are outside this MVP. Project aliases, retention defaults, polling cadence, notification cooldown and signing details remain P1 implementation decisions; do not treat the review's suggested defaults as owner-approved settings. TokenMeter's own license decision remains deferred.
+Mobile, cloud sync, additional providers, ordinary browser chat collection, advanced benchmarking and unsupported architectures are outside this MVP. Combining several computers and accepting network connections are allowed only as FR-14 and FR-15 describe. Project aliases, retention defaults, polling cadence, notification cooldown and signing details remain P1 implementation decisions; do not treat the review's suggested defaults as owner-approved settings. TokenMeter's own license decision remains deferred.

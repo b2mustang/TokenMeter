@@ -233,10 +233,13 @@ pub mod tray {
         } else if view.paused {
             lines.push("Collecting is paused".to_owned());
         }
+        if let Some(task) = &view.task {
+            // In a menu, a single `&` marks a shortcut key.
+            lines.push(format!("Task: {}", task.name.replace('&', "&&")));
+        }
         for window in &view.allowances {
             let age = if window.stale { ", out of date" } else { "" };
             let line = format!("{}: {}% used{age}", window.title(), window.percent());
-            // In a menu, a single `&` marks a shortcut key.
             lines.push(line.replace('&', "&&"));
         }
         for sensor in &view.sensors {
@@ -261,7 +264,7 @@ pub mod tray {
     #[cfg(test)]
     mod tests {
         use super::*;
-        use tokenmeter_service::{SensorView, SourceName};
+        use tokenmeter_service::{RunningTask, SensorView, SourceName};
 
         #[test]
         fn the_quick_view_marks_old_readings_and_says_why_nothing_is_collected() {
@@ -269,6 +272,7 @@ pub mod tray {
                 problem: None,
                 paused: false,
                 any_enabled: false,
+                task: None,
                 allowances: Vec::new(),
                 sensors: Vec::new(),
             };
@@ -298,8 +302,13 @@ pub mod tray {
                 },
             ];
             view.paused = true;
+            view.task = Some(RunningTask {
+                name: "Fix & test".into(),
+                started_ms: 0,
+            });
             let expected = [
                 "Collecting is paused",
+                "Task: Fix && test",
                 "Codex, Code && review, 5-hour window: 99% used, out of date",
                 "NVIDIA graphics card: 22 W",
             ];

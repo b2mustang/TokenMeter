@@ -68,7 +68,7 @@ For an installation smoke test, record the run, package hash, OS build, native a
 
 ## Source and permission boundaries
 
-The local main window can call fifteen commands, listed in `src-tauri/build.rs` and `src-tauri/capabilities/default.json`. They return the build information and sanitized views, and change the user's own choices: sources, pause, rates, subscription amounts, cloud energy assumptions, exports, deletion, background use and alerts. One command shows a fixed test notification. No command accepts a file path, a network address or free text, apart from prices and currency codes, which are parsed strictly, and short labels: the name of a subscription, and the model and source of an energy assumption. Their length and characters are limited. Errors are fixed codes. The production page uses bundled assets, a restrictive CSP and a capability scoped to that window. Development uses a separate CSP for the loopback server. The window checks the form of every reply and shows an error for anything else.
+The local main window can call twenty commands, listed in `src-tauri/build.rs` and `src-tauri/capabilities/default.json`. They return the build information and sanitized views, and change the user's own choices: sources, pause, rates, tasks, subscription amounts, cloud energy assumptions, exports, deletion, background use and alerts. One command shows a fixed test notification. No command accepts a file path, a network address or free text, apart from prices and currency codes, which are parsed strictly, and short labels: the name of a task or a subscription, and the model and source of an energy assumption. Their length and characters are limited. Errors are fixed codes. The production page uses bundled assets, a restrictive CSP and a capability scoped to that window. Development uses a separate CSP for the loopback server. The window checks the form of every reply and shows an error for anything else.
 
 The window calls `tokenmeter-service`, which owns collection. See [Collection service and validation](SERVICE_VALIDATION.md).
 
@@ -78,7 +78,7 @@ The window calls `tokenmeter-service`, which owns collection. See [Collection se
 
 ### Headless storage
 
-`tokenmeter_core::storage::Store` opens an explicitly supplied local SQLite path or an in-memory database. Schema version 1 uses STRICT tables and foreign keys. File-backed stores use WAL and FULL synchronous writes. On reopen, the store checks the migration checksum. A future schema, a different migration checksum or an unrelated database requires caller intervention.
+`tokenmeter_core::storage::Store` opens an explicitly supplied local SQLite path or an in-memory database. The schema uses STRICT tables and foreign keys. Each file in `migrations` is one version, and a missing version is added when a database is opened. Never change a migration after it was pushed; add a new one. An older TokenMeter refuses a newer database. File-backed stores use WAL and FULL synchronous writes. On reopen, the store checks the migration checksum. A future schema, a different migration checksum or an unrelated database requires caller intervention.
 
 Register a consented source before recording usage or quota. The caller owns the storage connection and the private 32-byte key used to derive scoped identities. A cursor conflict requires reading the committed checkpoint and collecting the batch again. For history deletion, pause the collector, revoke its collection consent and delete the scoped event range. Granting consent again preserves the committed high-water mark.
 

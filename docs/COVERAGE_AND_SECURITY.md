@@ -22,6 +22,7 @@ Status on 2026-12-30 for the current state of `main`. This is a working review b
 | AMD graphics power | No | Tests | No | Real hardware |
 | Processor power | No | Tests | No | Real hardware; many systems let only root read it |
 | Rates, costs, exports, deletion | Tests | Tests | Tests | A comparison with a real API invoice |
+| Tasks | Tests | Tests | Tests | Use by a person with real work |
 | Credential store | Live, one synthetic entry | CI, one synthetic entry in a GNOME keyring | CI, one synthetic entry | A locked store, and other Secret Services on Linux such as KWallet |
 | Tray menu | Created; look not checked | No, [by design](SERVICE_VALIDATION.md#background-tray-and-alerts) | Build only | A person has to look at it |
 | Notifications | Accepted by Windows; not seen | Build only | Build only | A person has to look at them |
@@ -43,7 +44,7 @@ What the sources cannot see is listed with each of them: [Claude Code](TM006_VAL
 | Other programs | Only `codex`, `nvidia-smi` and the system's own command to stop a process that TokenMeter started. All are started by absolute path without a shell. | Source review, tests with a synthetic Codex |
 | Provider accounts | No password, token or browser session of a provider is read. Codex is asked for limits and nothing else. | Tests check the exact requests |
 | Own secret | One key in the credential store of the system. Without it nothing is collected. | Service tests; the real store of each system in CI |
-| Window | Fifteen commands for one local window, without file paths or network addresses. Only bundled scripts run. | Permission tests with another window and a remote page |
+| Window | Twenty commands for one local window, without file paths or network addresses. Only bundled scripts run. | Permission tests with another window and a remote page |
 | Files of other users | On Linux and macOS the data folder has mode 0700. On Windows it has the permissions of the user's own application data. The folder for quota callbacks is checked for owner and access rights on every platform. | Mailbox tests; the data folder by source review |
 | Hostile input | Lines, messages, replies, unpacked archives and counts of files are limited in size. A malformed line is skipped and counted. | Tests of limits and malformed input |
 | Memory safety | `unsafe` code exists only in the two files that ask the system for the owner and access rights of a folder. | Source review |

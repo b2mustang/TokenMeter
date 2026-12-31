@@ -216,6 +216,12 @@ fn a_rate_change_prices_each_side_at_its_own_rate() {
     let total = store.energy_breakdown(HOST, &[0, HOUR_MS]).unwrap();
     assert_eq!((total[0].uwh, total[0].unpriced_uwh), (12_000_000, 0));
     assert_eq!(total[0].costs[0].1, 1_800);
+    // Separate periods add up in the same way, and leave out the time between.
+    let parts = |periods: &[(i64, i64)]| store.energy_in_periods(HOST, periods).unwrap();
+    assert_eq!(parts(&[(0, 60_000), (60_000, HOUR_MS)]), total);
+    let first = parts(&[(0, 60_000), (HOUR_MS, 2 * HOUR_MS)]);
+    assert_eq!((first[0].uwh, first[0].costs[0].1), (6_000_000, 600));
+    assert_eq!(parts(&[]), []);
 
     // Deleting one computer's energy leaves another's, and the rates.
     assert_eq!(store.delete_energy_history(Uuid::from_u128(99)), Ok(0));

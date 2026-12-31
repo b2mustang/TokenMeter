@@ -22,6 +22,7 @@ function service(replies: Replies = {}) {
     get_energy: ({ boundaries }) => synthetic.energy(boundaries),
     get_rates: () => synthetic.rates,
     get_preferences: () => synthetic.preferences,
+    get_tasks: () => synthetic.tasks(),
     ...replies,
   };
   vi.mocked(invoke).mockImplementation(async (command, input) => (all[command] ?? (() => null))(input as Arguments));
@@ -369,6 +370,84 @@ describe('sources and rates', () => {
     await waitFor(() => expect(calls('get_rates').length).toBeGreaterThan(1));
     expect(save.isConnected && document.activeElement === save).toBe(true);
     expect((card.getByLabelText('Currency') as HTMLInputElement).value).toBe('USD');
+  });
+});
+
+describe('tasks', () => {
+  const open = async (replies: Replies = {}) => {
+    service(replies);
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Tasks' }));
+    await screen.findByRole('heading', { name: 'Measure a task' });
+  };
+
+  it('starts a named task and reads tasks only on their page', async () => {
+    let tasks = [] as object[];
+    service({ get_tasks: () => tasks, start_task: () => { tasks = synthetic.tasks().slice(0, 1); return null; } });
+    render(<App />);
+    await screen.findByText('Tokens by day');
+    expect(calls('get_tasks')).toEqual([]);
+    click('Tasks');
+    const field = await screen.findByLabelText('Task name') as HTMLInputElement;
+    expect(screen.queryByRole('heading', { name: 'Your tasks' })).toBeNull();
+    expect(screen.getByText(/other AI work at the same time is included/)).toBeDefined();
+    fireEvent.change(field, { target: { value: ' Fix the login page ' } });
+    fireEvent.submit(field.closest('form')!);
+    await screen.findByRole('heading', { name: 'Your tasks' });
+    expect(calls('start_task')).toEqual([{ name: 'Fix the login page' }]);
+    expect(field.value).toBe('');
+  });
+
+  it('compares tasks and shows the models of the chosen one', async () => {
+    await open({ export_tasks: () => 'synthetic-tasks.csv' });
+    const list = within(screen.getByRole('region', { name: 'Your tasks' }));
+    const cells = (name: RegExp) => within(list.getByRole('row', { name })).getAllByRole('cell').map(c => c.textContent);
+    expect(cells(/login page/)).toEqual(['1 h 30 min', '35', '846,200', '$1.86']);
+    // Nothing recorded is not the same as zero tokens or a price of zero.
+    expect(cells(/report/)).toEqual(['2 h', '0', '–', '–']);
+    const card = () => screen.getByRole('region', { name: 'Fix the login page' });
+    expect(within(card()).getAllByRole('rowheader').map(h => h.textContent)).toEqual(['synthetic-largeClaude Code', 'synthetic-local:8bOllama']);
+    expect(card().textContent).toMatch(/to now, in 2 periods.*Graphics energy41 Wh.*All programs, measured for 1 h 25 min/);
+    expect(within(card()).queryByRole('button', { name: 'Continue this task' })).toBeNull();
+    click('Write the report');
+    const other = screen.getByRole('region', { name: 'Write the report' });
+    expect(within(other).getByText('No requests were recorded during this task.')).toBeDefined();
+    click('Continue this task');
+    await waitFor(() => expect(calls('start_task')).toEqual([{ name: 'Write the report' }]));
+    click('Export CSV');
+    await screen.findByText('Saved synthetic-tasks.csv in your Downloads folder.');
+    expect(calls('export_tasks')).toEqual([{ format: 'csv' }]);
+  });
+
+  it('asks before it deletes a task and keeps the focus', async () => {
+    let tasks = synthetic.tasks();
+    await open({ get_tasks: () => tasks, delete_task: () => { tasks = tasks.slice(1); return null; } });
+    click('Delete task…');
+    expect(focused()).toBe('Keep it');
+    click('Keep it');
+    expect(focused()).toBe('Delete task…');
+    expect(calls('delete_task')).toEqual([]);
+    click('Delete task…');
+    click('Delete task');
+    await screen.findByRole('region', { name: 'Write the report' });
+    expect(calls('delete_task')).toEqual([{ task: 'synthetic-task-1' }]);
+    expect(focused()).toBe('Measure a task');
+  });
+
+  it('shows a running task on every page until it is stopped', async () => {
+    let task: object | null = { name: 'Fix the login page', startedMs: Date.now() - 60_000 };
+    service({ get_overview: () => ({ ...synthetic.busyOverview(), task }), stop_task: () => { task = null; return null; } });
+    render(<App />);
+    await screen.findByText(/has been running since/);
+    click('Rates');
+    expect(screen.getByText(/has been running since/).textContent).toContain('Fix the login page');
+    click('Stop task');
+    await waitFor(() => expect(screen.queryByText(/has been running since/)).toBeNull());
+  });
+
+  it('says when nothing can be recorded', async () => {
+    await open({ get_overview: synthetic.emptyOverview, get_tasks: () => [] });
+    expect(screen.getByText(/Every source is off, so nothing can be recorded yet/)).toBeDefined();
   });
 });
 

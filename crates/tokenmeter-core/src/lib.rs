@@ -5,6 +5,7 @@ pub mod log_import;
 pub mod pricing;
 pub mod quota;
 pub mod storage;
+pub mod tasks;
 pub mod usage;
 pub mod usage_store;
 

@@ -1,6 +1,6 @@
 //! The headless application service behind the desktop: opt-in choices, a
 //! background collector and sanitized views. It writes nothing until the user
-//! turns on a first source or enters a rate, and its callers cannot supply file
+//! turns on a first source, enters a rate or starts a task, and its callers cannot supply file
 //! paths.
 mod allowance;
 mod export;
@@ -18,6 +18,6 @@ pub use service::{Config, Service, ServiceError};
 pub use tokenmeter_codex::limits::CodexSearch;
 pub use view::{
     CostView, EnergyView, GatewayView, LimitView, Overview, QuickView, QuotaSetup, RateInput,
-    RateSeriesName, RateView, SensorView, SourceState, SourceView, TaxName, TotalView, UsageRow,
-    UsageView,
+    RateSeriesName, RateView, RunningTask, SensorView, SourceState, SourceView, TaskView, TaxName,
+    TotalView, UsageRow, UsageView,
 };

@@ -5,7 +5,7 @@
 ## Consent
 
 - Every source is off at first: Claude Code history, Claude Code quota, Codex history, Codex limits, Ollama, LM Studio and power sensors. Each is turned on separately.
-- Before the first opt-in or rate entry, TokenMeter reads no tool folder and writes no file and no credential. Changing a setting also counts as a first use, because the choice has to be kept.
+- Before the first opt-in, rate entry or task, TokenMeter reads no tool folder and writes no file and no credential. Changing a setting also counts as a first use, because the choice has to be kept.
 - Turning a source off withdraws consent in the database as well as in the profile. Recorded history stays until the user deletes it.
 - Pause stops all recording. Gateways keep forwarding, so tools that use them keep working, and requests made during a pause are not recorded. Log files written during a pause are imported after it, because the tools themselves keep them.
 
@@ -13,7 +13,7 @@
 
 | Item | Place |
 | --- | --- |
-| Usage, energy and rates | `tokenmeter.sqlite` in the application data folder |
+| Usage, energy, rates and tasks | `tokenmeter.sqlite` in the application data folder |
 | Choices, subscription amounts, cloud energy assumptions, source identifiers, gateway ports, counts of skipped lines and which allowance windows have already alerted | `profile.json` in the same folder |
 | Claude Code quota callbacks | a separate private folder for each opt-in |
 | Codex limits | memory only |
@@ -37,6 +37,17 @@ A lock file prevents two copies from collecting into one folder. A profile witho
 - Exports contain the same aggregates as the window. An empty cell or `null` is unknown. An existing file is never replaced.
 
 These cadences are provisional and wait for the owner's decision: logs and Claude Code quota every 30 seconds, power every 10 seconds, Codex limits every 5 minutes. [Codex limits](TM007_VALIDATION.md#account-limits) are described separately.
+
+## Tasks
+
+A task is a name with one or more periods ([FR-13](PRD.md#functional-requirements)). At most one period is open, which the database enforces, so no request counts for two tasks.
+
+- Usage belongs to a task by the time at which its answer ended. Nothing in a usage record refers to a task. TokenMeter cannot tell which work caused a request, and the window says that everything on the computer counts.
+- Requests without a recorded time belong to no task.
+- Open power rows end when a task starts or stops, so energy does not leak into or out of a task.
+- If the clock is set back, periods of one task are merged, so nothing counts twice in it. Two different tasks can then overlap.
+- Names have up to 80 characters on one line. Upper and lower case of the letters A to Z make no difference. In a CSV export a name is quoted, and a name that a spreadsheet would run as a formula gets an apostrophe in front.
+- A task stays open across a restart. Up to 1,000 tasks with 1,000 periods each are kept.
 
 ## Background, tray and alerts
 
@@ -88,7 +99,9 @@ The list prices are part of the program (`crates/tokenmeter-core/src/pricing.rs`
 
 ## Evidence
 
-Twenty-two tests drive the whole service against synthetic logs, a synthetic runtime, a synthetic Codex and an in-memory credential store. They cover each statement above that concerns consent, pause, restart, archiving, compression, replacement, a locked or lost key, a second copy, deletion, prices, subscriptions, cloud energy and exports, and they check that prompt, reply, path, key and token markers are absent from every file written. Eighteen deliberate breakages were tried. One of them, which let a copy that does not collect answer the request to show the window, was missed at first; that check has been added.
+Twenty-three tests drive the whole service against synthetic logs, a synthetic runtime, a synthetic Codex and an in-memory credential store. They cover each statement above that concerns consent, pause, restart, archiving, compression, replacement, a locked or lost key, a second copy, deletion, prices, subscriptions, cloud energy, tasks and exports, and they check that prompt, reply, path, key and token markers are absent from every file written. Eighteen deliberate breakages were tried. One of them, which let a copy that does not collect answer the request to show the window, was missed at first; that check has been added.
+
+Three more tests cover the periods of tasks, including a clock that is set back, and one opens a database of version 1 with the new version. Thirteen deliberate breakages of the task code were tried. One, which added a needless period when a task was stopped and continued in the same millisecond, was missed at first; that check has been added. No person has used tasks with real work yet.
 
 The price calculation has its own tests, including Anthropic's published example and requests exactly at and just above each size limit. Ten deliberate breakages of it were all noticed. So were eleven in the cloud energy calculation. No estimate has been compared with a real API invoice.
 
@@ -96,6 +109,6 @@ A first import runs in batches in the background, and a call from the window goe
 
 CI also writes, replaces and deletes one synthetic entry in the real credential store on Windows and macOS, and in a GNOME keyring on Linux. On 2026-12-31, with the owner's consent, this service read the real log folders of one Windows computer. The totals matched a second count for [Claude Code](TM006_VALIDATION.md#comparison-with-real-logs) and [Codex](TM007_VALIDATION.md#comparison-with-real-sessions).
 
-Two tests drive the commands through the real permission system. They show that each command is refused for another window and for a remote page, and that unknown sources and values are rejected. Thirty-five tests cover the window with synthetic replies. On Windows, a development build was started with every source off: the first screen appeared, an unknown source was refused, no database was created and the window closed normally. That run used no real source.
+Two tests drive the commands through the real permission system. They show that each command is refused for another window and for a remote page, and that unknown sources and values are rejected. Forty tests cover the window with synthetic replies. On Windows, a development build was started with every source off: the first screen appeared, an unknown source was refused, no database was created and the window closed normally. That run used no real source.
 
 A second Windows build with its own name, a key store in memory and a synthetic Codex was driven through the background functions on 2026-12-30. Windows accepted a test notification and one alert. The window was hidden after closing, and the hidden application used 0.1 to 0.3 seconds of processor time in 15 seconds, including the web view. A second start ended by itself within half a second and brought the first window to the front. With the setting off, closing ended the application. Whether a notification appears on screen, how the tray menu looks and everything on macOS and Linux still need a person to check them.

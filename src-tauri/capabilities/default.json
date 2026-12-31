@@ -15,6 +15,11 @@
     "allow-set-rate",
     "allow-export-usage",
     "allow-delete-history",
+    "allow-get-tasks",
+    "allow-start-task",
+    "allow-stop-task",
+    "allow-delete-task",
+    "allow-export-tasks",
     "allow-get-preferences",
     "allow-set-preferences",
     "allow-send-test-notification"

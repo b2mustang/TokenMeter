@@ -1,35 +1,19 @@
 import type { ReactNode } from 'react';
-import type { Energy, ListCost, Overview as OverviewData, SourceName, Subscription, Total, Usage, UsageRow } from '../lib/desktop';
+import type { Energy, Overview as OverviewData, SourceName, Subscription, Usage, UsageRow } from '../lib/desktop';
 import {
-  addCosts, addTotals, ago, compact, day, duration, exact, groupBy, listPrice, moment, money, plural, sensorLabels, sourceLabels, wattHours, windowLabel,
+  addTotals, ago, compact, day, duration, exact, groupBy, moment, money, plural, sensorLabels, sourceLabels, wattHours, windowLabel,
   type Period,
 } from '../lib/format';
 import { ColumnChart, type Series } from './ColumnChart';
 import { Costs } from './Costs';
 import { filterLabel, type UsageFilter } from './Filter';
+import { ModelTable } from './ModelTable';
 
 /** Fixed order and colors. A tool keeps its color whatever else is shown. */
 const usageSources: SourceName[] = ['claudeHistory', 'codexHistory', 'ollama', 'lmStudio'];
 
 function Tile({ label, value, children }: { label: string; value: string; children?: ReactNode }) {
   return <div className="tile"><dt>{label}</dt><dd><strong>{value}</strong>{children}</dd></div>;
-}
-
-/** One count, saying how many requests did not report it. */
-function Count({ total }: { total: Total }) {
-  return <td>
-    {total.known === null ? <span title="Not reported">–</span> : exact(total.known)}
-    {total.known !== null && total.unknownEvents > 0 && <small>{exact(total.unknownEvents)} not reported</small>}
-  </td>;
-}
-
-/** The API estimate of one model. A dash never stands for free. */
-function Price({ cost }: { cost: ListCost }) {
-  const price = listPrice(cost);
-  return <td>
-    {price ?? <span title={cost ? 'No known price' : 'Runs on this computer'}>–</span>}
-    {price !== null && cost !== null && cost.unpriced > 0 && <small>{exact(cost.unpriced)} left out</small>}
-  </td>;
 }
 
 interface Reading {
@@ -83,14 +67,6 @@ export function Overview({ period, overview, usage, energy, filter, subscription
   const series: Series[] = usageSources
     .filter(name => dated.some(row => row.source === name))
     .map(name => ({ key: name, label: sourceLabels[name], tone: `tone-${name}` }));
-  const models = [...groupBy(dated, row => `${row.source}/${row.model ?? ''}`).values()]
-    .map(rows => ({
-      rows,
-      total: addTotals(rows.map(r => r.total)),
-      cost: addCosts(rows.map(r => r.listCost)),
-      requests: rows.reduce((n, r) => n + r.requests, 0),
-    }))
-    .sort((a, b) => Number((b.total.known ?? -1n) - (a.total.known ?? -1n)));
 
   return <>
     <dl className="tiles">
@@ -136,20 +112,9 @@ export function Overview({ period, overview, usage, energy, filter, subscription
       value={(bucket, key) => addTotals(dated.filter(r => r.bucket === bucket && r.source === key).map(r => r.total)).known}
       format={v => exact(v)} formatAxis={compact}
     /> : <section className="card empty"><p>No requests{filter && ` for ${filterLabel(filter)}`} were recorded between {day(usage.boundaries[0], period.unit === 'month')} and today.</p></section>}
-    {models.length > 0 && <section className="card" aria-labelledby="models-heading">
+    {dated.length > 0 && <section className="card" aria-labelledby="models-heading">
       <h2 id="models-heading">Tokens by model</h2>
-      <div className="scroll" role="group" aria-labelledby="models-heading" tabIndex={0}><table>
-        <thead><tr>{['Model', 'Requests', 'Input', 'Cache read', 'Cache write', 'Output', 'Reasoning', 'Total', 'At API prices'].map(h => <th scope="col" key={h}>{h}</th>)}</tr></thead>
-        <tbody>{models.map(({ rows, total, cost, requests }) => <tr key={`${rows[0].source}/${rows[0].model}`}>
-          <th scope="row">{rows[0].model ?? 'Unknown model'}<small>{sourceLabels[rows[0].source]}</small></th>
-          <td>{exact(requests)}</td>
-          {(['input', 'cacheRead', 'cacheWrite', 'output', 'reasoning'] as const).map(name =>
-            <Count key={name} total={addTotals(rows.map(r => r[name]))} />)}
-          <Count total={total} />
-          <Price cost={cost} />
-        </tr>)}</tbody>
-      </table></div>
-      <p className="note">Input includes cache tokens, and output includes reasoning tokens. A dash means not reported, or no known price.</p>
+      <ModelTable rows={dated} labelledBy="models-heading" />
     </section>}
     {undated > 0 && <p className="note">{plural(undated, 'request')} without a recorded time {undated === 1 ? 'is' : 'are'} not shown here. Exports include them.</p>}
     {sensors.map(sensor => {

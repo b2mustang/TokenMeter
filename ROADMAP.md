@@ -10,6 +10,7 @@
 | M4 Energy | Weeks 4–6 | Local scoped telemetry, cloud ranges, independently configurable local/cloud rates | M1; M2/M3 for integration |
 | M5 Dashboard | Weeks 3–7 | Complete dashboard, history, tray/fallback, notifications, export and privacy controls | M1; M2–M4 for completion |
 | M6 Release | Weeks 7–8 (conditional) | Integrated complete MVP, installers and tests on Windows x64, Linux x64, macOS arm64; all PRD release gates, security and license review | M2–M5; RG-01 mandatory |
+| M7 Closed networks | Not scheduled | Company reports through a shared folder and a report server, and token counts by person on a shared model server | M5; the owner decides whether v0.1.0 waits for it |
 
 **Release blocker:** Automatic Claude quota through a permitted interface is mandatory. If unavailable, release date remains uncommitted and escalation to owner is required. No manual-only replacement or policy bypass.
 

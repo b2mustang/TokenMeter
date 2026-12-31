@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use tokenmeter_core::energy::CloudEnergy;
 use tokenmeter_core::pricing::ListCost;
 use tokenmeter_core::usage_store::{MetricTotal, UsageGroup};
+use uuid::Uuid;
 
 use crate::allowance::AllowanceWindow;
 use crate::profile::SourceName;
@@ -94,7 +95,15 @@ pub struct Overview {
     /// Why nothing is collected, whatever the state of each source.
     pub problem: Option<ServiceError>,
     pub paused: bool,
+    pub task: Option<RunningTask>,
     pub sources: Vec<SourceView>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunningTask {
+    pub name: String,
+    pub started_ms: i64,
 }
 
 /// For the tray menu, which the desktop writes itself.
@@ -103,6 +112,7 @@ pub struct QuickView {
     pub problem: Option<ServiceError>,
     pub paused: bool,
     pub any_enabled: bool,
+    pub task: Option<RunningTask>,
     pub allowances: Vec<AllowanceWindow>,
     pub sensors: Vec<SensorView>,
 }
@@ -241,6 +251,25 @@ pub struct UsageView {
     /// The day on which the list prices were read, as YYYY-MM-DD.
     pub prices_checked_on: &'static str,
     pub rows: Vec<UsageRow>,
+}
+
+/// What was recorded on this computer while a task was running, whoever or
+/// whatever caused it.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskView {
+    pub id: Uuid,
+    pub name: String,
+    pub running: bool,
+    /// The first start and the last stop.
+    pub started_ms: i64,
+    pub stopped_ms: Option<i64>,
+    pub periods: usize,
+    /// The length of all periods together.
+    pub seconds: i64,
+    /// By source and model, with every bucket 0.
+    pub rows: Vec<UsageRow>,
+    pub energy: Vec<EnergyView>,
 }
 
 #[derive(Clone, Debug, Serialize)]

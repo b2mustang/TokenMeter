@@ -39,6 +39,35 @@ pub(crate) fn check_boundaries(boundaries: &[i64]) -> Result<(i64, i64), StoreEr
     }
 }
 
+/// Periods with a length, in order and without overlap.
+pub(crate) fn check_periods(periods: &[(i64, i64)]) -> Result<(), StoreError> {
+    let ordered = periods.is_sorted_by(|a, b| a.1 <= b.0);
+    match ordered && periods.iter().all(|(start, end)| start < end) {
+        true => Ok(()),
+        false => Err(StoreError::Invalid),
+    }
+}
+
+/// The sums of one group while its rows are read.
+type Sums = (UsageSummary, Option<ListCost>, Option<CloudTotals>);
+/// By bucket and model.
+type Groups = BTreeMap<(Option<usize>, Option<String>), Sums>;
+
+fn finish(groups: Groups) -> Vec<UsageGroup> {
+    groups
+        .into_iter()
+        .map(
+            |((bucket, model), (summary, list_cost, energy))| UsageGroup {
+                model,
+                bucket,
+                summary,
+                list_cost,
+                cloud_energy: energy.map(CloudTotals::finish),
+            },
+        )
+        .collect()
+}
+
 impl Store {
     /// Group canonical events between consecutive UTC boundaries. The caller
     /// derives the boundaries from its timezone, including its DST rules. Events
@@ -50,33 +79,74 @@ impl Store {
         boundaries: &[i64],
         cloud: &[CloudAssumption],
     ) -> Result<Vec<UsageGroup>, StoreError> {
-        let (first, last) = check_boundaries(boundaries)?;
+        let range = check_boundaries(boundaries)?;
         let cloud = CloudEstimator::new(&self.conn, cloud)?;
-        let mut statement = self.conn.prepare_cached(
+        let mut groups = Groups::new();
+        self.group_usage(&mut groups, &cloud, (scope, host), range, true, |at| {
+            at.map(|at| boundaries.partition_point(|&edge| edge <= at) - 1)
+        })?;
+        Ok(finish(groups))
+    }
+
+    /// Usage inside all given periods together, as bucket 0. The periods must be
+    /// in order and must not overlap. Events without a known time are left out.
+    pub fn usage_in_periods(
+        &self,
+        scope: Uuid,
+        host: Uuid,
+        periods: &[(i64, i64)],
+        cloud: &[CloudAssumption],
+    ) -> Result<Vec<UsageGroup>, StoreError> {
+        check_periods(periods)?;
+        let cloud = CloudEstimator::new(&self.conn, cloud)?;
+        let mut groups = Groups::new();
+        for range in periods {
+            self.group_usage(&mut groups, &cloud, (scope, host), *range, false, |_| {
+                Some(0)
+            })?;
+        }
+        Ok(finish(groups))
+    }
+
+    fn group_usage(
+        &self,
+        groups: &mut Groups,
+        cloud: &CloudEstimator,
+        (scope, host): (Uuid, Uuid),
+        (first, last): (i64, i64),
+        undated: bool,
+        bucket: impl Fn(Option<i64>) -> Option<usize>,
+    ) -> Result<(), StoreError> {
+        let undated = if undated {
+            "event_at_ms IS NULL OR"
+        } else {
+            ""
+        };
+        let mut statement = self.conn.prepare_cached(&format!(
             "SELECT quality,unresolved_overlap,outcome,input_total,output_total,cache_read,cache_write,
                     reasoning,normalized_total,event_at_ms,
                     display_name || COALESCE(':' || models.revision,''),account_scopes.provider_id,
                     input_uncached,cache_write_5m,cache_write_1h
              FROM usage_events JOIN account_scopes USING(scope_id) LEFT JOIN models USING(model_id)
              WHERE scope_id=?1 AND host_id=?2
-               AND (event_at_ms IS NULL OR (event_at_ms>=?3 AND event_at_ms<?4))",
-        )?;
+               AND ({undated} (event_at_ms>=?3 AND event_at_ms<?4))",
+        ))?;
         let mut rows =
             statement.query(params![scope.to_string(), host.to_string(), first, last])?;
-        let mut groups = BTreeMap::<(Option<usize>, Option<String>), (UsageSummary, _, _)>::new();
         while let Some(row) = rows.next()? {
             let at: Option<i64> = row.get(9)?;
-            let bucket = at.map(|at| boundaries.partition_point(|&edge| edge <= at) - 1);
             let model: Option<String> = row.get(10)?;
             let provider: String = row.get(11)?;
             let (summary, cost, energy) =
-                groups.entry((bucket, model.clone())).or_insert_with(|| {
-                    // Only cloud providers have a price list. Energy on this
-                    // computer is measured, so it is never estimated as well.
-                    let cost = ListCost::new(&provider);
-                    let energy = cost.as_ref().and_then(|_| cloud.totals());
-                    (UsageSummary::default(), cost, energy)
-                });
+                groups
+                    .entry((bucket(at), model.clone()))
+                    .or_insert_with(|| {
+                        // Only cloud providers have a price list. Energy on this
+                        // computer is measured, so it is never estimated as well.
+                        let cost = ListCost::new(&provider);
+                        let energy = cost.as_ref().and_then(|_| cloud.totals());
+                        (UsageSummary::default(), cost, energy)
+                    });
             let included = scan_event(row, summary)?;
             if let (true, Some(cost)) = (included, cost) {
                 let counts = TokenCounts {
@@ -95,17 +165,6 @@ impl Store {
                 }
             }
         }
-        Ok(groups
-            .into_iter()
-            .map(
-                |((bucket, model), (summary, list_cost, energy))| UsageGroup {
-                    model,
-                    bucket,
-                    summary,
-                    list_cost,
-                    cloud_energy: energy.map(CloudTotals::finish),
-                },
-            )
-            .collect())
+        Ok(())
     }
 }

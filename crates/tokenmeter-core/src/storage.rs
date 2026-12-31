@@ -3,11 +3,15 @@
 use std::{fmt, path::Path, time::Duration};
 
 use hmac::{Hmac, KeyInit, Mac};
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-const MIGRATION: &str = include_str!("../migrations/001.sql");
+/// In order. A released migration never changes, because its checksum is stored.
+const MIGRATIONS: [&str; 2] = [
+    include_str!("../migrations/001.sql"),
+    include_str!("../migrations/002.sql"),
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StoreError {
@@ -131,6 +135,15 @@ pub fn scoped_identity(key: &[u8; 32], namespace: Uuid, fields: &[&[u8]]) -> [u8
     mac.finalize().into_bytes().into()
 }
 
+fn checksum(migration: &str) -> String {
+    use fmt::Write;
+    let mut text = String::with_capacity(64);
+    for byte in Sha256::digest(migration.as_bytes()) {
+        write!(&mut text, "{byte:02x}").expect("formatting into a String");
+    }
+    text
+}
+
 pub struct Store {
     pub(crate) conn: Connection,
 }
@@ -152,24 +165,11 @@ impl Store {
         let has_metadata: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='schema_migrations')",
             [], |row| row.get(0))?;
-        use fmt::Write;
-        let mut checksum = String::with_capacity(64);
-        for byte in Sha256::digest(MIGRATION.as_bytes()) {
-            write!(&mut checksum, "{byte:02x}").expect("formatting into a String");
-        }
-        if has_metadata {
-            let records: i64 =
-                tx.query_row("SELECT count(*) FROM schema_migrations", [], |r| r.get(0))?;
-            let stored: Option<String> = tx
-                .query_row(
-                    "SELECT checksum FROM schema_migrations WHERE version=1",
-                    [],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            if records != 1 || stored.as_ref() != Some(&checksum) {
-                return Err(StoreError::Schema);
-            }
+        let applied: Vec<(i64, String)> = if has_metadata {
+            let mut statement =
+                tx.prepare("SELECT version,checksum FROM schema_migrations ORDER BY version")?;
+            let rows = statement.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            rows.collect::<Result<_, _>>()?
         } else {
             let occupied: bool = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%')",
@@ -179,8 +179,23 @@ impl Store {
             if occupied {
                 return Err(StoreError::Schema);
             }
-            tx.execute_batch(MIGRATION)?;
-            tx.execute("INSERT INTO schema_migrations(version,checksum,applied_at_ms) VALUES(1,?,CAST(unixepoch('subsec')*1000 AS INTEGER))", [checksum])?;
+            Vec::new()
+        };
+        // More than are known here, or none, was not written by this version.
+        if applied.len() > MIGRATIONS.len() || (has_metadata && applied.is_empty()) {
+            return Err(StoreError::Schema);
+        }
+        for (index, migration) in MIGRATIONS.iter().enumerate() {
+            let version = index as i64 + 1;
+            let checksum = checksum(migration);
+            match applied.get(index) {
+                Some(stored) if *stored == (version, checksum.clone()) => {}
+                Some(_) => return Err(StoreError::Schema),
+                None => {
+                    tx.execute_batch(migration)?;
+                    tx.execute("INSERT INTO schema_migrations(version,checksum,applied_at_ms) VALUES(?,?,CAST(unixepoch('subsec')*1000 AS INTEGER))", params![version, checksum])?;
+                }
+            }
         }
         tx.commit()?;
         if file {

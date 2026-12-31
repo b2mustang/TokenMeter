@@ -29,25 +29,43 @@ fn file_migration_reopens_without_replacing_data_and_rejects_unknown_metadata() 
         db.query_row("SELECT count(*) FROM schema_migrations", [], |r| r
             .get::<_, i64>(0))
             .unwrap(),
-        1
+        2
     );
     assert_eq!(
         db.query_row("SELECT host_id FROM hosts", [], |r| r.get::<_, String>(0))
             .unwrap(),
         "fixture"
     );
-    db.execute("UPDATE schema_migrations SET checksum='altered'", [])
-        .unwrap();
+    // An altered, a future, a missing or no migration at all.
+    let restore = format!("UPDATE schema_migrations SET checksum='{checksum}' WHERE version=1");
+    for (change, undo) in [
+        (
+            "UPDATE schema_migrations SET checksum='altered' WHERE version=1",
+            restore.as_str(),
+        ),
+        (
+            "INSERT INTO schema_migrations VALUES (3,'future',2)",
+            "DELETE FROM schema_migrations WHERE version=3",
+        ),
+        (
+            "UPDATE schema_migrations SET version=9 WHERE version=1",
+            "UPDATE schema_migrations SET version=1 WHERE version=9",
+        ),
+        (
+            "CREATE TABLE kept AS SELECT * FROM schema_migrations; DELETE FROM schema_migrations",
+            "INSERT INTO schema_migrations SELECT * FROM kept; DROP TABLE kept",
+        ),
+    ] {
+        db.execute_batch(change).unwrap();
+        assert_eq!(
+            Store::open(&path).err(),
+            Some(StoreError::Schema),
+            "{change}"
+        );
+        db.execute_batch(undo).unwrap();
+    }
     drop(db);
-    assert_eq!(Store::open(&path).err(), Some(StoreError::Schema));
-
-    let db = Connection::open(&path).unwrap();
-    db.execute("UPDATE schema_migrations SET checksum=?", [&checksum])
-        .unwrap();
-    db.execute("INSERT INTO schema_migrations VALUES (2,'future',2)", [])
-        .unwrap();
-    drop(db);
-    assert_eq!(Store::open(&path).err(), Some(StoreError::Schema));
+    drop(Store::open(&path).unwrap());
 
     let foreign_path = directory.join("foreign.sqlite");
     Connection::open(&foreign_path)
@@ -72,6 +90,40 @@ fn file_migration_reopens_without_replacing_data_and_rejects_unknown_metadata() 
     );
     drop(foreign);
     std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn a_database_of_the_first_version_is_upgraded_once_and_keeps_its_data() {
+    let path = std::env::temp_dir().join(format!("tm-upgrade-{}.sqlite", Uuid::new_v4()));
+    drop(Store::open(&path).unwrap());
+    let db = Connection::open(&path).unwrap();
+    // What the first version left behind.
+    db.execute_batch(
+        "DROP TABLE task_periods; DROP TABLE tasks; DELETE FROM schema_migrations WHERE version=2;
+         INSERT INTO hosts(host_id,os_family,architecture,created_at_ms) VALUES ('fixture','linux','x86_64',1);",
+    )
+    .unwrap();
+    // A failed upgrade changes nothing.
+    db.execute_batch("CREATE TABLE task_periods(other INTEGER)")
+        .unwrap();
+    assert!(Store::open(&path).is_err());
+    let count = |sql: &str| db.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(count("SELECT count(*) FROM schema_migrations"), 1);
+    let tasks = "SELECT count(*) FROM sqlite_schema WHERE name='tasks'";
+    assert_eq!(count(tasks), 0);
+    db.execute_batch("DROP TABLE task_periods").unwrap();
+    for _ in 0..2 {
+        let mut store = Store::open(&path).unwrap();
+        store.start_task("Synthetic", 5).unwrap();
+        assert_eq!(count("SELECT max(version) FROM schema_migrations"), 2);
+        assert_eq!(count("SELECT count(*) FROM schema_migrations"), 2);
+        assert_eq!(count("SELECT count(*) FROM hosts"), 1);
+        assert_eq!(count("SELECT count(*) FROM tasks"), 1);
+    }
+    drop(db);
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+    }
 }
 
 #[test]

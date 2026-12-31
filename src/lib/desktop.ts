@@ -42,7 +42,9 @@ const sourceView = record({
   sensors: list(record({ component: text, powerMilliwatts: nullable(count), readable: flag })),
 });
 
-const overview = record({ problem: nullable(problem), paused: flag, sources: list(sourceView) });
+const overview = record({
+  problem: nullable(problem), paused: flag, task: nullable(record({ name: text, startedMs: instant })), sources: list(sourceView),
+});
 
 const total = record({ known: nullable(whole), unknownEvents: count });
 /** At published API list prices. Null for a model that ran on this computer. */
@@ -65,6 +67,12 @@ const energy = list(record({
   microwattHours: whole, coveredSeconds: count,
   costs: list(record({ currency: text, micros: whole })),
   unpricedMicrowattHours: whole,
+}));
+
+/** What was recorded on this computer between the start and the stop. */
+const tasks = list(record({
+  id: text, name: text, running: flag, startedMs: instant, stoppedMs: nullable(instant),
+  periods: count, seconds: count, rows: list(usageRow), energy,
 }));
 
 const rates = list(record({
@@ -90,6 +98,7 @@ export type CloudEnergy = Shape<typeof cloudEnergy>;
 export type UsageRow = Shape<typeof usageRow>;
 export type Usage = Shape<typeof usage>;
 export type Energy = Shape<typeof energy>[number];
+export type Task = Shape<typeof tasks>[number];
 export type Rate = Shape<typeof rates>[number];
 export type Preferences = Shape<typeof preferences>;
 export type Subscription = Shape<typeof subscription>;
@@ -137,6 +146,11 @@ export const setPaused = (paused: boolean) => call('set_paused', nothing, { paus
 export const refreshSources = () => call('refresh_sources', nothing);
 export const setRate = (rate: RateInput) => call('set_rate', nothing, { rate });
 export const exportUsage = (format: 'csv' | 'json', boundaries: number[]) => call('export_usage', text, { format, boundaries });
+export const getTasks = () => call('get_tasks', tasks);
+export const startTask = (name: string) => call('start_task', nothing, { name });
+export const stopTask = () => call('stop_task', nothing);
+export const deleteTask = (task: string) => call('delete_task', nothing, { task });
+export const exportTasks = (format: 'csv' | 'json') => call('export_tasks', text, { format });
 export const getPreferences = () => call('get_preferences', preferences);
 export const setPreferences = (preferences: Preferences) => call('set_preferences', nothing, { preferences });
 export const sendTestNotification = () => call('send_test_notification', nothing);

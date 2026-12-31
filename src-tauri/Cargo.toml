@@ -10,6 +10,7 @@ tauri = { version = "=2.13.0", features = [] }
 tokenmeter-core = { path = "../crates/tokenmeter-core" }
 tokenmeter-claude = { path = "../crates/tokenmeter-claude" }
 tokenmeter-service = { path = "../crates/tokenmeter-service" }
+uuid = { version = "=1.29.3", features = ["serde", "v4"] }
 
 # On Linux this uses the D-Bus library that the credential store already needs.
 notify-rust = { version = "=4.19.1", default-features = false, features = ["d"] }
@@ -23,7 +24,6 @@ tauri-build = { version = "=2.8.0", features = [] }
 [dev-dependencies]
 tauri = { version = "=2.13.0", features = ["test"] }
 serde_json.workspace = true
-uuid = { version = "=1.29.3", features = ["v4"] }
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]

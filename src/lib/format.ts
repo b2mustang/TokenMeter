@@ -48,6 +48,7 @@ export const day = (ms: number, withYear = false) =>
 export const bucketName = (ms: number, unit: Period['unit']) =>
   unit === 'day' ? day(ms) : new Date(ms).toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
 export const moment = (ms: number) => new Date(ms).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+export const dateTime = (ms: number) => new Date(ms).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 export const exact = (value: bigint | number) => value.toLocaleString();
 export const compact = (value: bigint | number) =>
   new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(value);

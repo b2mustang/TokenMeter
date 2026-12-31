@@ -13,6 +13,7 @@ Tauri 2 desktop shell / React + TypeScript UI -> validated typed IPC -> independ
 - Codex: consented local logs and documented app-server read-only quota interface where supported; validate version/account compatibility. Ordinary chat coverage is not assumed.
 - Ollama / LM Studio: supported logs/APIs plus explicit opt-in localhost gateway. Preserve streaming/non-streaming and cancellation semantics. Record only permitted usage metadata; missing final counters unknown; bypassed requests not counted.
 - Gateway: loopback only, authenticated or equivalently isolated, approved upstream configuration, bounded input/streaming, no arbitrary proxy targets or credential forwarding to unintended hosts. No remote binding or automatic interception. No prompt/response body retention.
+- Closed networks (FR-14 and FR-15, owner decision of 2026-12-31): one report format for every way of reporting. An installation or server writes one report file per person or computer, and a reader adds them up. A shared folder needs no server. The report server and the shared gateway are a separate program without a window, so the desktop never listens on the network.
 
 ## Data and persistence contracts
 
@@ -21,6 +22,8 @@ UsageEvent: schema/version, provider/source/account scope, host, stable event ID
 QuotaSnapshot: account/provider/window/metric, units, total/used/remaining when available, reset time, observed time, source, expiry/status. Distinguish automatic from manual data. Preserve stale last-known readings without portraying them as current.
 
 SQLite: schema migrations, foreign keys, unique scoped event constraints, coordinated writes and tested restart persistence. Sanitized exports and user deletion. Full paths, account identifiers and secrets minimized; pseudonymous references where appropriate.
+
+Task: a name with one or more periods, at most one of them open. Usage belongs to a task by its time, not by a reference in the event, so deleting or correcting a task never changes usage.
 
 ## Energy and pricing
 

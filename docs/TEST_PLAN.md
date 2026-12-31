@@ -44,4 +44,5 @@ As of 2026-12-31. "Synthetic" means automated tests with made-up data, which CI 
 | T12 | Synthetic: markers in database, settings, exports and messages, limits, permissions, missing credential store | An independent review, if the owner wants one |
 | T13 | In CI, the package of each system is installed, opened, closed, updated and removed. Stored data survives. The Linux package also installs on clean Ubuntu 22.04 and 24.04 images | A person who installs and uses it on each system, and other versions of the systems |
 | T14 | Not needed so far, because no component was reused. Licenses and advisories of all dependencies were checked | Repeat before any reuse |
+| FR-13 | Synthetic: start, stop, continue, restart, deletion, exports, a clock that is set back. No test ID yet, because it is not a release gate | A person who uses a task with real work |
 | T15 | Not started | Everything above, signing, and the owner's approval |

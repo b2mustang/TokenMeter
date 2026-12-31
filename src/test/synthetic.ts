@@ -9,7 +9,9 @@ const off = (name: string) => ({
 
 const names = ['claudeHistory', 'claudeQuota', 'codexHistory', 'codexQuota', 'ollama', 'lmStudio', 'telemetry'];
 
-export const emptyOverview = () => ({ problem: null as string | null, paused: false, sources: names.map(off) });
+export const emptyOverview = () => ({
+  problem: null as string | null, paused: false, task: null as { name: string; startedMs: number } | null, sources: names.map(off),
+});
 
 export function busyOverview(now = Date.now()) {
   const overview = emptyOverview();
@@ -73,6 +75,19 @@ export const energy = (boundaries: number[]) => boundaries.slice(1).flatMap((_, 
   sensor: 0, group: 0, kind: 'gpu', bucket, microwattHours: String(180_000_000 + bucket * 9_000_000),
   coveredSeconds: 30_000, costs: [{ currency: 'USD', micros: String(27_000 + bucket * 1350) }], unpricedMicrowattHours: '0',
 }]);
+
+export function tasks(now = Date.now()) {
+  const hour = 3_600_000;
+  return [
+    {
+      id: 'synthetic-task-1', name: 'Fix the login page', running: true, startedMs: now - 26 * hour, stoppedMs: null as number | null,
+      periods: 2, seconds: 5_400,
+      rows: [row('claudeHistory', 'synthetic-large', 0, 31, 812_000, 24_000), row('ollama', 'synthetic-local:8b', 0, 4, 9_000, 1_200)],
+      energy: energy([0, 1]).map(e => ({ ...e, microwattHours: '41000000', coveredSeconds: 5_100 })),
+    },
+    { id: 'synthetic-task-2', name: 'Write the report', running: false, startedMs: now - 80 * hour, stoppedMs: now - 78 * hour, periods: 1, seconds: 7_200, rows: [], energy: [] },
+  ];
+}
 
 export const rates = [
   { series: 'local', currency: 'USD', microsPerKwh: '150000', fromMs: Date.UTC(2026, 0, 5), taxes: 'included' },

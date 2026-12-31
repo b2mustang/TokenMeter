@@ -1,6 +1,7 @@
 //! Stored local energy by sensor and time bucket, priced at the local rate that
 //! applied when it was used.
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 
 use iso_currency::Currency;
 use rusqlite::{TransactionBehavior, params};
@@ -8,7 +9,7 @@ use uuid::Uuid;
 
 use super::{RateSeries, price_in_connection};
 use crate::storage::{Store, StoreError};
-use crate::usage_store::check_boundaries;
+use crate::usage_store::{check_boundaries, check_periods};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EnergyGroup {
@@ -25,6 +26,21 @@ pub struct EnergyGroup {
     pub costs: Vec<(Currency, i64)>,
     /// Energy with no applicable rate.
     pub unpriced_uwh: i64,
+}
+
+fn add(total: &mut i64, value: i64) -> Result<(), StoreError> {
+    *total = total.checked_add(value).ok_or(StoreError::Invalid)?;
+    Ok(())
+}
+
+impl EnergyGroup {
+    fn add_cost(&mut self, currency: Currency, micros: i64) -> Result<(), StoreError> {
+        match self.costs.iter_mut().find(|(c, _)| *c == currency) {
+            Some((_, total)) => add(total, micros)?,
+            None => self.costs.push((currency, micros)),
+        }
+        Ok(())
+    }
 }
 
 impl Store {
@@ -74,8 +90,8 @@ impl Store {
             let covered: i64 = row.get(6)?;
             let bucket = boundaries.partition_point(|&edge| edge <= start) - 1;
             let group = match groups.entry((sensor, bucket)) {
-                std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-                std::collections::btree_map::Entry::Vacant(entry) => entry.insert(EnergyGroup {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => entry.insert(EnergyGroup {
                     sensor,
                     coverage_group: id(row.get(1)?)?,
                     kind: row.get(2)?,
@@ -86,25 +102,45 @@ impl Store {
                     unpriced_uwh: 0,
                 }),
             };
-            let add = |total: &mut i64, value: i64| {
-                *total = total.checked_add(value).ok_or(StoreError::Invalid)?;
-                Ok::<_, StoreError>(())
-            };
             add(&mut group.uwh, uwh)?;
             add(&mut group.covered_ns, covered)?;
             let cost =
                 price_in_connection(&read, RateSeries::LocalBill, start, Some(end), uwh, uwh)?;
             match cost {
                 None => add(&mut group.unpriced_uwh, uwh)?,
-                Some(cost) => {
-                    let currency = cost.rate.currency;
-                    match group.costs.iter_mut().find(|(c, _)| *c == currency) {
-                        Some((_, total)) => add(total, cost.low_micros)?,
-                        None => group.costs.push((currency, cost.low_micros)),
+                Some(cost) => group.add_cost(cost.rate.currency, cost.low_micros)?,
+            }
+        }
+        Ok(groups.into_values().collect())
+    }
+
+    /// Energy measured inside all given periods together, as bucket 0. The
+    /// periods must be in order and must not overlap.
+    pub fn energy_in_periods(
+        &self,
+        host: Uuid,
+        periods: &[(i64, i64)],
+    ) -> Result<Vec<EnergyGroup>, StoreError> {
+        check_periods(periods)?;
+        let mut sensors = BTreeMap::<Uuid, EnergyGroup>::new();
+        for (start, end) in periods {
+            for part in self.energy_breakdown(host, &[*start, *end])? {
+                match sensors.entry(part.sensor) {
+                    Entry::Vacant(entry) => {
+                        entry.insert(part);
+                    }
+                    Entry::Occupied(entry) => {
+                        let sum = entry.into_mut();
+                        add(&mut sum.uwh, part.uwh)?;
+                        add(&mut sum.covered_ns, part.covered_ns)?;
+                        add(&mut sum.unpriced_uwh, part.unpriced_uwh)?;
+                        for (currency, micros) in part.costs {
+                            sum.add_cost(currency, micros)?;
+                        }
                     }
                 }
             }
         }
-        Ok(groups.into_values().collect())
+        Ok(sensors.into_values().collect())
     }
 }

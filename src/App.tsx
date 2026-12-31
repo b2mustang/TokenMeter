@@ -6,14 +6,15 @@ import { Rates } from './components/Rates';
 import { Settings } from './components/Settings';
 import { Sources } from './components/Sources';
 import { Subscriptions } from './components/Subscriptions';
+import { RunningTask, Tasks } from './components/Tasks';
 import {
-  DesktopError, exportUsage, getAppStatus, getEnergy, getOverview, getPreferences, getRates, getUsage, isTauri,
-  refreshSources, setPaused, type AppStatus, type Energy, type Overview as OverviewData, type Preferences, type Rate, type Usage,
+  DesktopError, exportTasks, exportUsage, getAppStatus, getEnergy, getOverview, getPreferences, getRates, getTasks, getUsage, isTauri,
+  refreshSources, setPaused, type AppStatus, type Energy, type Overview as OverviewData, type Preferences, type Rate, type Task, type Usage,
 } from './lib/desktop';
 import { boundariesOf, plural, problemText, type Period } from './lib/format';
 
-type View = 'overview' | 'sources' | 'rates' | 'settings';
-interface Data { period: Period; overview: OverviewData; usage: Usage; energy: Energy[]; rates: Rate[]; preferences: Preferences }
+type View = 'overview' | 'tasks' | 'sources' | 'rates' | 'settings';
+interface Data { period: Period; overview: OverviewData; usage: Usage; energy: Energy[]; rates: Rate[]; preferences: Preferences; tasks: Task[] | null }
 
 // A long period takes more work to add up, and changes less.
 const POLL_MS = { day: 5_000, month: 30_000 };
@@ -28,12 +29,13 @@ const starting = (error: unknown) => error instanceof DesktopError && error.prob
 const cloudModels = (usage: Usage) =>
   [...new Set(usage.rows.flatMap(row => row.listCost && row.model ? [row.model] : []))].sort();
 
-async function load(period: Period): Promise<Data> {
+async function load(period: Period, withTasks: boolean): Promise<Data> {
   const boundaries = boundariesOf(period);
-  const [overview, usage, energy, rates, preferences] = await Promise.all([
+  const [overview, usage, energy, rates, preferences, tasks] = await Promise.all([
     getOverview(), getUsage(boundaries), getEnergy(boundaries), getRates(), getPreferences(),
+    withTasks ? getTasks() : null,
   ]);
-  return { period, overview, usage, energy, rates, preferences };
+  return { period, overview, usage, energy, rates, preferences, tasks };
 }
 
 function Desktop() {
@@ -47,18 +49,19 @@ function Desktop() {
   const [working, setWorking] = useState(false);
   // Only the newest request may change the page.
   const latest = useRef(0);
+  const withTasks = view === 'tasks';
 
   const update = useCallback(async () => {
     const request = ++latest.current;
     try {
-      const next = await load(period);
+      const next = await load(period, withTasks);
       if (request !== latest.current) return;
       setData(next);
       setFailure(null);
     } catch (error) {
       if (request === latest.current && !starting(error)) setFailure(explain(error));
     }
-  }, [period]);
+  }, [period, withTasks]);
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
@@ -87,10 +90,10 @@ function Desktop() {
     setWorking(false);
   }, [update]);
 
-  const save = (format: 'csv' | 'json') => act(async () => {
-    const name = await exportUsage(format, boundariesOf(period));
-    setNotice(`Saved ${name} in your Downloads folder.`);
+  const save = (write: () => Promise<string>) => act(async () => {
+    setNotice(`Saved ${await write()} in your Downloads folder.`);
   });
+  const saveUsage = (format: 'csv' | 'json') => save(() => exportUsage(format, boundariesOf(period)));
 
   const paused = data?.overview.paused ?? false;
   const dated = data?.usage.rows.filter(row => row.bucket !== null) ?? [];
@@ -100,10 +103,10 @@ function Desktop() {
       <span className="mark" aria-hidden="true"><i /><i /><i /></span>
       <h1>TokenMeter</h1>
       <nav aria-label="Views">
-        {(['overview', 'sources', 'rates', 'settings'] as const).map(name => <button
+        {(['overview', 'tasks', 'sources', 'rates', 'settings'] as const).map(name => <button
           key={name} type="button" className="tab" aria-current={view === name ? 'page' : undefined}
           onClick={() => { setView(name); setNotice(null); }}
-        >{{ overview: 'Overview', sources: 'Sources', rates: 'Rates', settings: 'Settings' }[name]}</button>)}
+        >{{ overview: 'Overview', tasks: 'Tasks', sources: 'Sources', rates: 'Rates', settings: 'Settings' }[name]}</button>)}
       </nav>
       {data && <div className="actions">
         <button type="button" className="quiet" disabled={working} onClick={() => act(refreshSources)}>Refresh</button>
@@ -118,6 +121,7 @@ function Desktop() {
     <div role="alert">
       {(failure ?? problem) && <p className="banner warning"><span aria-hidden="true">!</span> {failure ?? problemText[problem!]}</p>}
     </div>
+    {data?.overview.task && <RunningTask task={data.overview.task} working={working} act={act} />}
     {data && view === 'overview' && <>
       <div className="filters">
         <div role="group" aria-label="Period">
@@ -127,14 +131,18 @@ function Desktop() {
         </div>
         <Filter rows={dated} value={filter} onChange={setFilter} />
         <div className="actions">
-          <button type="button" className="quiet" disabled={working} onClick={() => save('csv')}>Export CSV</button>
-          <button type="button" className="quiet" disabled={working} onClick={() => save('json')}>Export JSON</button>
+          <button type="button" className="quiet" disabled={working} onClick={() => saveUsage('csv')}>Export CSV</button>
+          <button type="button" className="quiet" disabled={working} onClick={() => saveUsage('json')}>Export JSON</button>
         </div>
       </div>
       {filter !== '' && <p className="note">Tokens, requests, API prices and cloud electricity are for your choice only. Allowances, subscriptions, power on this computer and exports still cover everything.</p>}
       <Overview period={data.period} overview={data.overview} usage={{ ...data.usage, rows: data.usage.rows.filter(row => matches(row, filter)) }} energy={data.energy} filter={filter}
         subscriptions={data.preferences.subscriptions} onSources={() => setView('sources')} onRates={() => setView('rates')} />
     </>}
+    {data?.tasks && view === 'tasks' && <Tasks
+      tasks={data.tasks} collecting={data.overview.sources.some(s => s.state !== 'off')} working={working} act={act}
+      onExport={format => void save(() => exportTasks(format))}
+    />}
     {data && view === 'sources' && <Sources sources={data.overview.sources} act={act} />}
     {data && view === 'rates' && <>
       <Subscriptions preferences={data.preferences} act={act} />

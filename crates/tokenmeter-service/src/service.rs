@@ -15,8 +15,8 @@ use serde::Serialize;
 use tokenmeter_claude::collector;
 use tokenmeter_codex::limits::{self, CodexSearch, LimitWindow, LimitsError};
 use tokenmeter_core::energy::{
-    CloudAssumption, Currency, ElectricityRate, RateRepository, RateSeries, RateSource,
-    TaxTreatment,
+    CloudAssumption, Currency, ElectricityRate, EnergyGroup, RateRepository, RateSeries,
+    RateSource, TaxTreatment,
 };
 use tokenmeter_core::pricing::PRICES_CHECKED_ON;
 use tokenmeter_core::storage::{Store, StoreError, scoped_identity};
@@ -37,8 +37,11 @@ use crate::profile::{
 use crate::secrets::{SecretStore, SecretUnavailable};
 use crate::view::{
     CostView, EnergyView, GatewayView, LimitView, Overview, QuickView, QuotaSetup, RateInput,
-    RateSeriesName, RateView, SensorView, SourceState, SourceView, TaxName, UsageRow, UsageView,
+    RateSeriesName, RateView, RunningTask, SensorView, SourceState, SourceView, TaxName, UsageRow,
+    UsageView,
 };
+
+mod tasks;
 
 /// Provisional cadences. The owner has not yet chosen product defaults.
 const SCAN_EVERY: Duration = Duration::from_secs(30);
@@ -581,6 +584,45 @@ fn limit_views(received_at_ms: i64, windows: &[LimitWindow], now: i64) -> Vec<Li
         .collect()
 }
 
+fn energy_views(groups: Vec<EnergyGroup>) -> Vec<EnergyView> {
+    let (mut sensors, mut overlaps) = (HashMap::new(), HashMap::new());
+    let mut index = |map: usize, id: Uuid| {
+        let map = if map == 0 {
+            &mut sensors
+        } else {
+            &mut overlaps
+        };
+        let next = map.len();
+        *map.entry(id).or_insert(next)
+    };
+    groups
+        .into_iter()
+        .map(|group| EnergyView {
+            sensor: index(0, group.sensor),
+            group: index(1, group.coverage_group),
+            kind: group.kind,
+            bucket: group.bucket,
+            microwatt_hours: group.uwh.to_string(),
+            covered_seconds: group.covered_ns / 1_000_000_000,
+            costs: group
+                .costs
+                .iter()
+                .map(|(currency, micros)| CostView {
+                    currency: currency.code().to_owned(),
+                    micros: micros.to_string(),
+                })
+                .collect(),
+            unpriced_microwatt_hours: group.unpriced_uwh.to_string(),
+        })
+        .collect()
+}
+
+/// None also when the database cannot be read, which the window shows by itself.
+fn running_task(state: &State) -> Option<RunningTask> {
+    let (name, started_ms) = state.store.as_ref()?.running_task().ok()??;
+    Some(RunningTask { name, started_ms })
+}
+
 /// The mailbox refuses a path with a link in it, because the link could be
 /// changed later. Some systems reach every home folder through one, so name the
 /// real folder. The mailbox then checks each of its parents.
@@ -1065,6 +1107,7 @@ impl Service {
             problem: state.problem,
             paused: state.paused(),
             any_enabled: SourceName::ALL.iter().any(|name| state.enabled(*name)),
+            task: running_task(&state),
             allowances: state.allowances(now_ms()),
             sensors: (sensors.iter())
                 .filter(|_| state.collecting(SourceName::Telemetry))
@@ -1128,6 +1171,7 @@ impl Service {
         Overview {
             problem: state.problem,
             paused: state.paused(),
+            task: running_task(&state),
             sources: SourceName::ALL
                 .map(|name| self.source_view(&state, name))
                 .into(),
@@ -1266,36 +1310,7 @@ impl Service {
                     StoreError::Invalid => ServiceError::InvalidInput,
                     other => other.into(),
                 })?;
-        let (mut sensors, mut overlaps) = (HashMap::new(), HashMap::new());
-        let mut index = |map: usize, id: Uuid| {
-            let map = if map == 0 {
-                &mut sensors
-            } else {
-                &mut overlaps
-            };
-            let next = map.len();
-            *map.entry(id).or_insert(next)
-        };
-        Ok(groups
-            .into_iter()
-            .map(|group| EnergyView {
-                sensor: index(0, group.sensor),
-                group: index(1, group.coverage_group),
-                kind: group.kind,
-                bucket: group.bucket,
-                microwatt_hours: group.uwh.to_string(),
-                covered_seconds: group.covered_ns / 1_000_000_000,
-                costs: group
-                    .costs
-                    .iter()
-                    .map(|(currency, micros)| CostView {
-                        currency: currency.code().to_owned(),
-                        micros: micros.to_string(),
-                    })
-                    .collect(),
-                unpriced_microwatt_hours: group.unpriced_uwh.to_string(),
-            })
-            .collect())
+        Ok(energy_views(groups))
     }
 
     /// The rate now in force for each series that has one.
@@ -1439,7 +1454,6 @@ impl Drop for Service {
     }
 }
 
-/// Exact decimal price to millionths.
 /// Fit to show as one line.
 fn is_label(text: &str, longest: usize) -> bool {
     (1..=longest).contains(&text.chars().count())
@@ -1480,6 +1494,7 @@ fn is_valid_subscription(subscription: &Subscription) -> bool {
         && parse_micros(&subscription.price_per_month).is_some()
 }
 
+/// Exact decimal price to millionths.
 fn parse_micros(price: &str) -> Option<i64> {
     let (whole, fraction) = price.split_once('.').unwrap_or((price, "0"));
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());

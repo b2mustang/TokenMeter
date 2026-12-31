@@ -8,8 +8,9 @@ use tauri::{AppHandle, Manager, Runtime, State};
 use tokenmeter_core::{AppStatus, foundation_status};
 use tokenmeter_service::{
     CodexSearch, Config, EnergyView, ExportFormat, OsSecrets, Overview, Preferences, RateInput,
-    RateView, Service, ServiceError, SourceName, UsageView,
+    RateView, Service, ServiceError, SourceName, TaskView, UsageView,
 };
+use uuid::Uuid;
 
 use crate::desktop::{self, Background, tray::Tray};
 
@@ -154,6 +155,33 @@ fn delete_history(backend: State<'_, Backend>, source: SourceName) -> Result<usi
 }
 
 #[tauri::command(async)]
+fn get_tasks(backend: State<'_, Backend>) -> Result<Vec<TaskView>, ServiceError> {
+    backend.service()?.tasks()
+}
+
+/// Also continues the task that already has this name.
+#[tauri::command(async)]
+fn start_task(backend: State<'_, Backend>, name: String) -> Result<(), ServiceError> {
+    backend.service()?.start_task(&name)
+}
+
+#[tauri::command(async)]
+fn stop_task(backend: State<'_, Backend>) -> Result<(), ServiceError> {
+    backend.service()?.stop_task()
+}
+
+#[tauri::command(async)]
+fn delete_task(backend: State<'_, Backend>, task: Uuid) -> Result<(), ServiceError> {
+    backend.service()?.delete_task(task)
+}
+
+/// Returns the name of the new file in the user's Downloads folder.
+#[tauri::command(async)]
+fn export_tasks(backend: State<'_, Backend>, format: ExportFormat) -> Result<String, ServiceError> {
+    backend.service()?.export_tasks(format)
+}
+
+#[tauri::command(async)]
 fn get_preferences(backend: State<'_, Backend>) -> Result<Preferences, ServiceError> {
     Ok(backend.service()?.preferences())
 }
@@ -195,6 +223,11 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         set_rate,
         export_usage,
         delete_history,
+        get_tasks,
+        start_task,
+        stop_task,
+        delete_task,
+        export_tasks,
         get_preferences,
         set_preferences,
         send_test_notification,
@@ -289,6 +322,14 @@ mod tests {
                 json!({"format": "csv", "boundaries": [0, 1]}),
             ),
             ("delete_history", source),
+            ("get_tasks", json!({})),
+            ("start_task", json!({"name": "Synthetic"})),
+            ("stop_task", json!({})),
+            (
+                "delete_task",
+                json!({"task": "00000000-0000-4000-8000-000000000000"}),
+            ),
+            ("export_tasks", json!({"format": "json"})),
             ("get_preferences", json!({})),
             (
                 "set_preferences",
@@ -381,6 +422,26 @@ mod tests {
             json!({"format": "json", "boundaries": [0, 1000]}),
         );
         assert!(root.join(name.unwrap().as_str().unwrap()).is_file());
+        let start = |name: &str| call("start_task", json!({"name": name}));
+        assert_eq!(
+            call("get_overview", json!({})).unwrap()["task"],
+            Value::Null
+        );
+        assert_eq!(start("Synthetic task"), Ok(Value::Null));
+        assert_eq!(start("two\nlines"), Err(json!("invalidInput")));
+        let task = &call("get_overview", json!({})).unwrap()["task"];
+        assert_eq!(task["name"], "Synthetic task");
+        assert!(task["startedMs"].is_i64());
+        assert_eq!(call("stop_task", json!({})), Ok(Value::Null));
+        let tasks = call("get_tasks", json!({})).unwrap();
+        assert_eq!(tasks[0]["running"], false);
+        assert_eq!(tasks[0]["rows"], json!([]));
+        let name = call("export_tasks", json!({"format": "csv"})).unwrap();
+        assert!(root.join(name.as_str().unwrap()).is_file());
+        assert!(call("delete_task", json!({"task": "../other"})).is_err());
+        let deleted = call("delete_task", json!({"task": tasks[0]["id"]}));
+        assert_eq!(deleted, Ok(Value::Null));
+        assert_eq!(call("get_tasks", json!({})), Ok(json!([])));
         assert_eq!(call("set_paused", json!({"paused": true})), Ok(Value::Null));
         assert_eq!(call("get_overview", json!({})).unwrap()["paused"], true);
         let off = json!({"runInBackground": false, "alertPercent": null, "subscriptions": [],

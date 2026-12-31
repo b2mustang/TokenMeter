@@ -913,6 +913,99 @@ fn exports_match_the_window_and_never_replace_a_file() {
     }
 }
 
+/// A Claude Code record of this moment.
+fn claude_line_now(id: &str, output: i64) -> Value {
+    let now = time::OffsetDateTime::now_utc();
+    let (hour, minute, second, milli) = now.to_hms_milli();
+    let mut line = claude_line(id, output);
+    line["timestamp"] = json!(format!(
+        "{}T{hour:02}:{minute:02}:{second:02}.{milli:03}Z",
+        now.date()
+    ));
+    line
+}
+
+#[test]
+fn a_task_has_the_usage_between_its_start_and_stop() {
+    let rig = Rig::new();
+    let claude = SourceName::ClaudeHistory;
+    let pause = || std::thread::sleep(Duration::from_millis(15));
+    let service = rig.start();
+    assert!(service.tasks().unwrap().is_empty());
+    service.stop_task().unwrap();
+    for bad in ["", " x", "x ", "a\nb", &"x".repeat(81)] {
+        assert_eq!(service.start_task(bad), Err(ServiceError::InvalidInput));
+    }
+    assert!(!rig.config.data_dir.exists());
+
+    service.set_enabled(claude, true).unwrap();
+    append(&rig.claude(), &[claude_line_now("msg_before", 1)]);
+    pause();
+    let name = "=Login, \"page\"";
+    service.start_task(name).unwrap();
+    assert_eq!(service.overview().task.unwrap().name, name);
+    assert_eq!(service.quick_view().task, service.overview().task);
+    pause();
+    append(&rig.claude(), &[claude_line_now("msg_during", 2)]);
+    pause();
+    service.stop_task().unwrap();
+    assert_eq!(service.overview().task, None);
+    pause();
+    append(&rig.claude(), &[claude_line_now("msg_after", 4)]);
+    service.refresh();
+    wait_for("import", || requests(&service, claude) == 3);
+    let output = |service: &Service| {
+        let task = service.tasks().unwrap().remove(0);
+        assert!(task.rows.iter().all(|row| row.bucket == Some(0)));
+        let known = task
+            .rows
+            .first()
+            .map(|row| row.output.known.clone().unwrap());
+        (known, task.running, task.periods)
+    };
+    assert_eq!(output(&service), (Some("2".into()), false, 1));
+    drop(service);
+
+    // Continued after a restart. The time in between is not part of it.
+    let service = rig.start();
+    service.start_task(name).unwrap();
+    pause();
+    append(&rig.claude(), &[claude_line_now("msg_again", 8)]);
+    service.refresh();
+    wait_for("import", || requests(&service, claude) == 4);
+    pause();
+    assert_eq!(output(&service), (Some("10".into()), true, 2));
+    let export = |format| {
+        let name = service.export_tasks(format).unwrap();
+        assert!(name.starts_with("tokenmeter-tasks-"));
+        fs::read_to_string(rig.root.join("exports").join(name)).unwrap()
+    };
+    let json: Value = serde_json::from_str(&export(ExportFormat::Json)).unwrap();
+    assert_eq!(json["tasks"][0]["rows"][0]["output"]["known"], "10");
+    assert_eq!(json["tasks"][0]["stoppedMs"], Value::Null);
+
+    // Deleted usage leaves the task, and a deleted task leaves the usage.
+    let csv = export(ExportFormat::Csv);
+    let quoted = "\"'=Login, \"\"page\"\"\"";
+    let lines: Vec<_> = csv.lines().collect();
+    let columns = |line: &str| line.replace(quoted, "").split(',').count();
+    assert_eq!(lines.len(), 2);
+    assert!(lines[1].starts_with(quoted));
+    assert!(lines[1].contains(",claudeHistory,synthetic-claude,2,"));
+    assert_eq!(columns(lines[0]), columns(lines[1]));
+    let id = service.tasks().unwrap()[0].id;
+    service.delete_history(claude).unwrap();
+    assert_eq!(output(&service).0, None);
+    let empty = export(ExportFormat::Csv);
+    assert_eq!(columns(empty.lines().nth(1).unwrap()), columns(lines[0]));
+    append(&rig.claude(), &[claude_line_now("msg_last", 16)]);
+    service.refresh();
+    wait_for("import", || requests(&service, claude) == 1);
+    service.delete_task(id).unwrap();
+    assert!(service.tasks().unwrap().is_empty());
+    assert_eq!(requests(&service, claude), 1);
+}
+
 #[test]
 fn a_listed_model_shows_what_its_requests_would_cost_through_the_api() {
     let rig = Rig::new();

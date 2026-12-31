@@ -10,7 +10,7 @@ use time::OffsetDateTime;
 
 use crate::profile::EnergyAssumption;
 use crate::service::ServiceError;
-use crate::view::{TotalView, UsageView};
+use crate::view::{TaskView, TotalView, UsageRow, UsageView};
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -41,11 +41,17 @@ fn billionths(nano: &str) -> String {
     format!("{whole}.{fraction}")
 }
 
-/// Source names are fixed, and model names allow only letters, digits and
-/// `_ - . /`, so no field needs quoting or can start a spreadsheet formula.
-fn csv(view: &UsageView) -> String {
-    let mut out =
-        String::from("period_start_utc,period_end_utc,source,model,requests,incomplete,excluded");
+/// A name that the user typed. It is quoted, and a leading sign that a
+/// spreadsheet would run as a formula gets an apostrophe in front.
+fn typed(text: &str) -> String {
+    let formula = text.starts_with(['=', '+', '-', '@']);
+    let sign = if formula { "'" } else { "" };
+    format!("\"{sign}{}\"", text.replace('"', "\"\""))
+}
+
+/// The columns of `usage_cells`.
+fn usage_columns(out: &mut String) {
+    out.push_str("source,model,requests,incomplete,excluded");
     for name in [
         "input",
         "output",
@@ -60,57 +66,69 @@ fn csv(view: &UsageView) -> String {
         ",api_list_price_usd,api_price_at_least_requests,api_price_unknown_requests\
          ,cloud_energy_assumed_low_wh,cloud_energy_assumed_high_wh,cloud_energy_unknown_requests",
     );
+}
+
+/// Source names are fixed, and model names allow only letters, digits and
+/// `_ - . / :`, so none needs quoting or can start a spreadsheet formula.
+fn usage_cells(out: &mut String, row: &UsageRow) {
+    let source = serde_json::to_value(row.source).unwrap_or_default();
+    let _ = write!(
+        out,
+        "{},{},{},{},{}",
+        source.as_str().unwrap_or_default(),
+        row.model.as_deref().unwrap_or_default(),
+        row.requests,
+        row.incomplete,
+        row.excluded
+    );
+    let totals: [&TotalView; 6] = [
+        &row.input,
+        &row.output,
+        &row.cache_read,
+        &row.cache_write,
+        &row.reasoning,
+        &row.total,
+    ];
+    for total in totals {
+        // An empty cell is unknown. Zero is only ever a reported zero.
+        let _ = write!(
+            out,
+            ",{},{}",
+            total.known.as_deref().unwrap_or_default(),
+            total.unknown_events
+        );
+    }
+    // Empty for a model that ran on this computer.
+    match &row.list_cost {
+        Some(cost) => {
+            let usd = cost.nano_usd.as_deref().map(billionths).unwrap_or_default();
+            let _ = write!(out, ",{usd},{},{}", cost.at_least, cost.unpriced);
+        }
+        None => out.push_str(",,,"),
+    }
+    match &row.cloud_energy {
+        Some(energy) if energy.estimated > 0 => {
+            let low = billionths(&energy.low_nanowatt_hours);
+            let high = billionths(&energy.high_nanowatt_hours);
+            let _ = write!(out, ",{low},{high},{}", energy.left_out);
+        }
+        Some(energy) => {
+            let _ = write!(out, ",,,{}", energy.left_out);
+        }
+        None => out.push_str(",,,"),
+    }
+}
+
+fn csv(view: &UsageView) -> String {
+    let mut out = String::from("period_start_utc,period_end_utc,");
+    usage_columns(&mut out);
     out.push_str("\r\n");
     for row in &view.rows {
         let (start, end) = row.bucket.map_or_else(Default::default, |b| {
             (utc(view.boundaries[b]), utc(view.boundaries[b + 1]))
         });
-        let source = serde_json::to_value(row.source).unwrap_or_default();
-        let _ = write!(
-            out,
-            "{start},{end},{},{},{},{},{}",
-            source.as_str().unwrap_or_default(),
-            row.model.as_deref().unwrap_or_default(),
-            row.requests,
-            row.incomplete,
-            row.excluded
-        );
-        let totals: [&TotalView; 6] = [
-            &row.input,
-            &row.output,
-            &row.cache_read,
-            &row.cache_write,
-            &row.reasoning,
-            &row.total,
-        ];
-        for total in totals {
-            // An empty cell is unknown. Zero is only ever a reported zero.
-            let _ = write!(
-                out,
-                ",{},{}",
-                total.known.as_deref().unwrap_or_default(),
-                total.unknown_events
-            );
-        }
-        // Empty for a model that ran on this computer.
-        match &row.list_cost {
-            Some(cost) => {
-                let usd = cost.nano_usd.as_deref().map(billionths).unwrap_or_default();
-                let _ = write!(out, ",{usd},{},{}", cost.at_least, cost.unpriced);
-            }
-            None => out.push_str(",,,"),
-        }
-        match &row.cloud_energy {
-            Some(energy) if energy.estimated > 0 => {
-                let low = billionths(&energy.low_nanowatt_hours);
-                let high = billionths(&energy.high_nanowatt_hours);
-                let _ = write!(out, ",{low},{high},{}", energy.left_out);
-            }
-            Some(energy) => {
-                let _ = write!(out, ",,,{}", energy.left_out);
-            }
-            None => out.push_str(",,,"),
-        }
+        let _ = write!(out, "{start},{end},");
+        usage_cells(&mut out, row);
         out.push_str("\r\n");
     }
     out
@@ -121,7 +139,7 @@ fn json(
     assumptions: &[EnergyAssumption],
     now_ms: i64,
 ) -> Result<String, ServiceError> {
-    serde_json::to_string_pretty(&serde_json::json!({
+    pretty(&serde_json::json!({
         "format": "tokenmeter-usage",
         "version": 1,
         "exportedAt": utc(now_ms),
@@ -129,7 +147,59 @@ fn json(
         "energyAssumptions": assumptions,
         "usage": view,
     }))
-    .map_err(|_| ServiceError::Storage)
+}
+
+fn pretty(value: &serde_json::Value) -> Result<String, ServiceError> {
+    serde_json::to_string_pretty(value).map_err(|_| ServiceError::Storage)
+}
+
+/// One line for each source and model of a task, and one without them for a
+/// task in which nothing was recorded.
+fn tasks_csv(tasks: &[TaskView]) -> String {
+    let mut out = String::from("task,started_utc,stopped_utc,periods,seconds,");
+    usage_columns(&mut out);
+    let empty = ",".repeat(out.bytes().filter(|b| *b == b',').count() - 5);
+    out.push_str("\r\n");
+    for task in tasks {
+        let stopped = task.stopped_ms.map(utc).unwrap_or_default();
+        let start = format!(
+            "{},{},{stopped},{},{},",
+            typed(&task.name),
+            utc(task.started_ms),
+            task.periods,
+            task.seconds
+        );
+        for row in &task.rows {
+            out.push_str(&start);
+            usage_cells(&mut out, row);
+            out.push_str("\r\n");
+        }
+        if task.rows.is_empty() {
+            let _ = write!(out, "{start}{empty}\r\n");
+        }
+    }
+    out
+}
+
+pub(crate) fn write_tasks(
+    directory: &Path,
+    format: ExportFormat,
+    tasks: &[TaskView],
+    assumptions: &[EnergyAssumption],
+    now_ms: i64,
+) -> Result<String, ServiceError> {
+    let content = match format {
+        ExportFormat::Csv => tasks_csv(tasks),
+        ExportFormat::Json => pretty(&serde_json::json!({
+            "format": "tokenmeter-tasks",
+            "version": 1,
+            "exportedAt": utc(now_ms),
+            "note": "A task covers everything recorded on this computer between its start and stop, including other work at the same time. A null count is unknown. listCost is an estimate at published API list prices, not a bill. energy was measured on this computer. cloudEnergy follows energyAssumptions and is not measured.",
+            "energyAssumptions": assumptions,
+            "tasks": tasks,
+        }))?,
+    };
+    save(directory, "tasks", format, &content, now_ms)
 }
 
 /// Write a new file and return its name. An existing file is never replaced.
@@ -140,9 +210,23 @@ pub(crate) fn write(
     assumptions: &[EnergyAssumption],
     now_ms: i64,
 ) -> Result<String, ServiceError> {
-    let (content, extension) = match format {
-        ExportFormat::Csv => (csv(view), "csv"),
-        ExportFormat::Json => (json(view, assumptions, now_ms)?, "json"),
+    let content = match format {
+        ExportFormat::Csv => csv(view),
+        ExportFormat::Json => json(view, assumptions, now_ms)?,
+    };
+    save(directory, "usage", format, &content, now_ms)
+}
+
+fn save(
+    directory: &Path,
+    kind: &str,
+    format: ExportFormat,
+    content: &str,
+    now_ms: i64,
+) -> Result<String, ServiceError> {
+    let extension = match format {
+        ExportFormat::Csv => "csv",
+        ExportFormat::Json => "json",
     };
     let stamp = utc(now_ms).replace([':', 'Z'], "").replace('T', "-");
     for attempt in 1..=20 {
@@ -151,7 +235,7 @@ pub(crate) fn write(
         } else {
             format!("-{attempt}")
         };
-        let name = format!("tokenmeter-usage-{stamp}{suffix}.{extension}");
+        let name = format!("tokenmeter-{kind}-{stamp}{suffix}.{extension}");
         let mut options = OpenOptions::new();
         match options
             .write(true)
