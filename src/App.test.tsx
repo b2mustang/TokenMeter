@@ -3,7 +3,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { ticks } from './components/ColumnChart';
-import { addCloudEnergy, addCosts, addTotals, dayBoundaries, duration, listPrice, parseMicros, windowLabel } from './lib/format';
+import { addCloudEnergy, addCosts, addTotals, dayBoundaries, duration, listPrice, monthBoundaries, parseMicros, windowLabel } from './lib/format';
 import { whole } from './lib/shape';
 import * as synthetic from './test/synthetic';
 
@@ -250,6 +250,24 @@ describe('overview', () => {
     expect(calls('export_usage')).toEqual([{ format: 'csv', boundaries: dayBoundaries(7) }]);
   });
 
+  it('shows and exports a year by month', async () => {
+    service({ export_usage: () => 'synthetic.json' });
+    render(<App />);
+    await screen.findByText('Tokens by day');
+    click('Last 12 months');
+    await screen.findByText('Tokens by month');
+    expect(calls('get_usage').at(-1)).toEqual({ boundaries: monthBoundaries(12) });
+    expect(calls('get_energy').at(-1)).toEqual({ boundaries: monthBoundaries(12) });
+    expect(screen.getByText(/^Estimate for .* in 12 months$/)).toBeDefined();
+    const chart = screen.getByRole('img', { name: /^Tokens by month\. Use the arrow keys to read each month/ });
+    fireEvent.keyDown(chart, { key: 'End' });
+    const thisMonth = new Date().toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
+    expect(document.querySelector('.tooltip')!.textContent).toContain(thisMonth);
+    click('Export JSON');
+    await screen.findByText('Saved synthetic.json in your Downloads folder.');
+    expect(calls('export_usage')).toEqual([{ format: 'json', boundaries: monthBoundaries(12) }]);
+  });
+
   it('filters what it can by tool and model, and says what it cannot', async () => {
     service();
     render(<App />);
@@ -456,6 +474,19 @@ describe('numbers', () => {
     expect(edges.length).toBe(91);
     expect(edges.every(ms => new Date(ms).getHours() === 0)).toBe(true);
     expect(new Date(edges.at(-1)!)).toEqual(new Date(2026, 2, 31));
+  });
+
+  it('starts each month on its first day and ends after today', () => {
+    const edges = monthBoundaries(12, new Date(2026, 1, 28, 15)).map(ms => new Date(ms));
+    expect(edges.length).toBe(13);
+    expect([edges[0], edges[10], edges[11], edges[12]]).toEqual(
+      [new Date(2025, 2, 1), new Date(2026, 0, 1), new Date(2026, 1, 1), new Date(2026, 2, 1)]);
+    // On the first and on a long day, no month is skipped or empty.
+    for (const now of [new Date(2026, 6, 1), new Date(2026, 6, 31, 23, 59)]) {
+      const all = monthBoundaries(12, now);
+      expect(all.every((ms, i) => i === 0 || ms > all[i - 1])).toBe(true);
+      expect(new Set(all.slice(0, -1).map(ms => new Date(ms).getMonth())).size).toBe(12);
+    }
   });
 });
 

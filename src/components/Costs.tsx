@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import type { Energy, Subscription, Usage, UsageRow } from '../lib/desktop';
-import { addCloudEnergy, addCosts, day, groupBy, listPrice, money, parseMicros, plural, range, sensorLabels, wattHours } from '../lib/format';
+import { addCloudEnergy, addCosts, day, groupBy, listPrice, money, parseMicros, plural, range, sensorLabels, wattHours, type Period } from '../lib/format';
 
 function Cost({ label, value, children }: { label: string; value: string; children: ReactNode }) {
   return <div className="allowance"><dt>{label}</dt><dd><strong>{value}</strong>{children}</dd></div>;
@@ -10,10 +10,9 @@ const perCurrency = <T,>(items: T[], currency: (item: T) => string, micros: (ite
   [...groupBy(items, currency)].map(([code, list]) => money(list.reduce((n, item) => n + micros(item), 0n), code));
 
 /** Four kinds of cost, side by side. They measure different things and are never added. */
-export function Costs({ usage, rows, energy, subscriptions, onRates }: {
-  usage: Usage; rows: UsageRow[]; energy: Energy[]; subscriptions: Subscription[]; onRates: () => void;
+export function Costs({ period, usage, rows, energy, subscriptions, onRates }: {
+  period: Period; usage: Usage; rows: UsageRow[]; energy: Energy[]; subscriptions: Subscription[]; onRates: () => void;
 }) {
-  const days = usage.boundaries.length - 1;
   const api = addCosts(rows.map(row => row.listCost));
   const sensors = [...groupBy(energy, e => String(e.sensor)).values()].map(list => ({
     label: sensorLabels[list[0].kind] ?? 'Measured energy',
@@ -34,15 +33,15 @@ export function Costs({ usage, rows, energy, subscriptions, onRates }: {
       </Cost>
       <Cost label="The same tokens at API prices" value={api ? listPrice(api) ?? 'No known price' : 'Not applicable'}>
         {api
-          ? <small>Estimate for {plural(api.priced, 'request')} in {plural(days, 'day')}</small>
-          : <small>No Claude Code or Codex requests in {plural(days, 'day')}</small>}
+          ? <small>Estimate for {plural(api.priced, 'request')} in {plural(period.count, period.unit)}</small>
+          : <small>No Claude Code or Codex requests in {plural(period.count, period.unit)}</small>}
         {api !== null && api.unpriced > 0 && <small>{plural(api.unpriced, 'request')} left out, because the price or a count is not known</small>}
         {api !== null && api.atLeast > 0 && <small>{plural(api.atLeast, 'request')} may cost more, because the cache time is not recorded</small>}
       </Cost>
       <Cost label="Electricity on this computer" value={local.length === 1 ? local[0].costs.join(' + ') : local.length ? 'By sensor' : energy.length ? 'No rate set' : 'Not measured'}>
         {local.length > 1 && local.map((s, index) => <small key={index}>{s.label}, {s.costs.join(' + ')}</small>)}
         {local.length > 1 && <small>These sensors can overlap</small>}
-        {local.length === 1 && <small>{local[0].label} in {plural(days, 'day')}, at your local rate</small>}
+        {local.length === 1 && <small>{local[0].label} in {plural(period.count, period.unit)}, at your local rate</small>}
         {local.length > 0 && sensors.filter(s => s.unpriced > 0n).map((s, index) => <small key={index}>{s.label}, {wattHours(s.unpriced)} without a rate</small>)}
       </Cost>
       <Cost label="Electricity of cloud models" value={cloudCosts.join(' + ') || cloudEnergy || 'Unavailable'}>

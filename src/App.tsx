@@ -10,13 +10,14 @@ import {
   DesktopError, exportUsage, getAppStatus, getEnergy, getOverview, getPreferences, getRates, getUsage, isTauri,
   refreshSources, setPaused, type AppStatus, type Energy, type Overview as OverviewData, type Preferences, type Rate, type Usage,
 } from './lib/desktop';
-import { dayBoundaries, problemText } from './lib/format';
+import { boundariesOf, plural, problemText, type Period } from './lib/format';
 
 type View = 'overview' | 'sources' | 'rates' | 'settings';
-interface Data { overview: OverviewData; usage: Usage; energy: Energy[]; rates: Rate[]; preferences: Preferences }
+interface Data { period: Period; overview: OverviewData; usage: Usage; energy: Energy[]; rates: Rate[]; preferences: Preferences }
 
-const POLL_MS = 5000;
-const ranges = [7, 30, 90];
+// A long period takes more work to add up, and changes less.
+const POLL_MS = { day: 5_000, month: 30_000 };
+const periods: Period[] = [{ unit: 'day', count: 7 }, { unit: 'day', count: 30 }, { unit: 'day', count: 90 }, { unit: 'month', count: 12 }];
 
 const explain = (error: unknown) => error instanceof DesktopError && error.problem
   ? problemText[error.problem]
@@ -27,17 +28,17 @@ const starting = (error: unknown) => error instanceof DesktopError && error.prob
 const cloudModels = (usage: Usage) =>
   [...new Set(usage.rows.flatMap(row => row.listCost && row.model ? [row.model] : []))].sort();
 
-async function load(days: number): Promise<Data> {
-  const boundaries = dayBoundaries(days);
+async function load(period: Period): Promise<Data> {
+  const boundaries = boundariesOf(period);
   const [overview, usage, energy, rates, preferences] = await Promise.all([
     getOverview(), getUsage(boundaries), getEnergy(boundaries), getRates(), getPreferences(),
   ]);
-  return { overview, usage, energy, rates, preferences };
+  return { period, overview, usage, energy, rates, preferences };
 }
 
 function Desktop() {
   const [view, setView] = useState<View>('overview');
-  const [days, setDays] = useState(30);
+  const [period, setPeriod] = useState(periods[1]);
   const [filter, setFilter] = useState<UsageFilter>('');
   const [data, setData] = useState<Data | null>(null);
   const [status, setStatus] = useState<AppStatus | null>(null);
@@ -50,25 +51,25 @@ function Desktop() {
   const update = useCallback(async () => {
     const request = ++latest.current;
     try {
-      const next = await load(days);
+      const next = await load(period);
       if (request !== latest.current) return;
       setData(next);
       setFailure(null);
     } catch (error) {
       if (request === latest.current && !starting(error)) setFailure(explain(error));
     }
-  }, [days]);
+  }, [period]);
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
     let current = true;
     const poll = async () => {
       if (!document.hidden) await update();
-      if (current) timer = setTimeout(poll, POLL_MS);
+      if (current) timer = setTimeout(poll, POLL_MS[period.unit]);
     };
     void poll();
     return () => { current = false; clearTimeout(timer); };
-  }, [update]);
+  }, [update, period]);
 
   useEffect(() => {
     getAppStatus().then(setStatus).catch(() => undefined);
@@ -87,7 +88,7 @@ function Desktop() {
   }, [update]);
 
   const save = (format: 'csv' | 'json') => act(async () => {
-    const name = await exportUsage(format, dayBoundaries(days));
+    const name = await exportUsage(format, boundariesOf(period));
     setNotice(`Saved ${name} in your Downloads folder.`);
   });
 
@@ -120,7 +121,9 @@ function Desktop() {
     {data && view === 'overview' && <>
       <div className="filters">
         <div role="group" aria-label="Period">
-          {ranges.map(range => <button key={range} type="button" className="tab" aria-pressed={days === range} onClick={() => setDays(range)}>Last {range} days</button>)}
+          {periods.map(choice => <button
+            key={`${choice.count} ${choice.unit}`} type="button" className="tab" aria-pressed={period === choice} onClick={() => setPeriod(choice)}
+          >Last {plural(choice.count, choice.unit)}</button>)}
         </div>
         <Filter rows={dated} value={filter} onChange={setFilter} />
         <div className="actions">
@@ -129,7 +132,7 @@ function Desktop() {
         </div>
       </div>
       {filter !== '' && <p className="note">Tokens, requests, API prices and cloud electricity are for your choice only. Allowances, subscriptions, power on this computer and exports still cover everything.</p>}
-      <Overview overview={data.overview} usage={{ ...data.usage, rows: data.usage.rows.filter(row => matches(row, filter)) }} energy={data.energy} filter={filter}
+      <Overview period={data.period} overview={data.overview} usage={{ ...data.usage, rows: data.usage.rows.filter(row => matches(row, filter)) }} energy={data.energy} filter={filter}
         subscriptions={data.preferences.subscriptions} onSources={() => setView('sources')} onRates={() => setView('rates')} />
     </>}
     {data && view === 'sources' && <Sources sources={data.overview.sources} act={act} />}

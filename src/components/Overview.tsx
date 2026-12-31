@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import type { Energy, ListCost, Overview as OverviewData, SourceName, Subscription, Total, Usage, UsageRow } from '../lib/desktop';
 import {
   addCosts, addTotals, ago, compact, day, duration, exact, groupBy, listPrice, moment, money, plural, sensorLabels, sourceLabels, wattHours, windowLabel,
+  type Period,
 } from '../lib/format';
 import { ColumnChart, type Series } from './ColumnChart';
 import { Costs } from './Costs';
@@ -55,8 +56,8 @@ function Allowance({ label, reading }: { label: string; reading: Reading | null 
   </div>;
 }
 
-export function Overview({ overview, usage, energy, filter, subscriptions, onSources, onRates }: {
-  overview: OverviewData; usage: Usage; energy: Energy[]; filter: UsageFilter; subscriptions: Subscription[]; onSources: () => void; onRates: () => void;
+export function Overview({ period, overview, usage, energy, filter, subscriptions, onSources, onRates }: {
+  period: Period; overview: OverviewData; usage: Usage; energy: Energy[]; filter: UsageFilter; subscriptions: Subscription[]; onSources: () => void; onRates: () => void;
 }) {
   const dated = usage.rows.filter(row => row.bucket !== null);
   const undated = usage.rows.filter(row => row.bucket === null).reduce((n, row) => n + row.requests, 0);
@@ -69,7 +70,7 @@ export function Overview({ overview, usage, energy, filter, subscriptions, onSou
   };
   const limits = overview.sources.find(s => s.name === 'codexQuota')?.limits ?? [];
   const sensors = [...new Set(energy.map(e => e.sensor))];
-  const period = usage.boundaries[usage.boundaries.length - 1] - usage.boundaries[0];
+  const length = usage.boundaries[usage.boundaries.length - 1] - usage.boundaries[0];
 
   if (!overview.sources.some(s => s.state !== 'off') && !filter && !usage.rows.length && !energy.length) {
     return <section className="card empty">
@@ -109,11 +110,11 @@ export function Overview({ overview, usage, energy, filter, subscriptions, onSou
         return <Tile key={sensor} label={sensorLabels[rows[0].kind] ?? 'Measured energy'} value={wattHours(rows.reduce((n, r) => n + r.microwattHours, 0n))}>
           {[...costs].map(([currency, list]) => <small key={currency}>{money(list.reduce((n, c) => n + c.micros, 0n), currency)} at your local rate</small>)}
           {unpriced > 0n && <small>{wattHours(unpriced)} without a rate</small>}
-          <small>Measured for {duration(covered)} of {duration(period / 1000)}</small>
+          <small>Measured for {duration(covered)} of {duration(length / 1000)}</small>
         </Tile>;
       })}
     </dl>
-    <Costs usage={usage} rows={dated} energy={energy} subscriptions={subscriptions} onRates={onRates} />
+    <Costs period={period} usage={usage} rows={dated} energy={energy} subscriptions={subscriptions} onRates={onRates} />
     {quota && <section className="card" aria-labelledby="allowance-heading">
       <h2 id="allowance-heading">Claude Code allowance</h2>
       <dl className="allowances">
@@ -131,10 +132,10 @@ export function Overview({ overview, usage, energy, filter, subscriptions, onSou
       <p className="note">Codex reports these numbers for the account that is signed in to it.</p>
     </section>}
     {series.length > 0 ? <ColumnChart
-      title="Tokens by day" boundaries={usage.boundaries} series={series}
+      title={`Tokens by ${period.unit}`} unit={period.unit} boundaries={usage.boundaries} series={series}
       value={(bucket, key) => addTotals(dated.filter(r => r.bucket === bucket && r.source === key).map(r => r.total)).known}
       format={v => exact(v)} formatAxis={compact}
-    /> : <section className="card empty"><p>No requests{filter && ` for ${filterLabel(filter)}`} were recorded between {day(usage.boundaries[0])} and today.</p></section>}
+    /> : <section className="card empty"><p>No requests{filter && ` for ${filterLabel(filter)}`} were recorded between {day(usage.boundaries[0], period.unit === 'month')} and today.</p></section>}
     {models.length > 0 && <section className="card" aria-labelledby="models-heading">
       <h2 id="models-heading">Tokens by model</h2>
       <div className="scroll" role="group" aria-labelledby="models-heading" tabIndex={0}><table>
@@ -155,7 +156,7 @@ export function Overview({ overview, usage, energy, filter, subscriptions, onSou
       const rows = energy.filter(e => e.sensor === sensor);
       const label = sensorLabels[rows[0].kind] ?? 'Measured energy';
       return <ColumnChart
-        key={sensor} title={`${label} by day`} boundaries={usage.boundaries}
+        key={sensor} title={`${label} by ${period.unit}`} unit={period.unit} boundaries={usage.boundaries}
         series={[{ key: 'energy', label, tone: 'tone-energy' }]}
         value={bucket => rows.find(r => r.bucket === bucket)?.microwattHours ?? null}
         format={wattHours} formatAxis={v => wattHours(BigInt(Math.round(v)))}

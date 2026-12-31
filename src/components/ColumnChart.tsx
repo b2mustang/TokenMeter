@@ -1,9 +1,10 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
-import { day } from '../lib/format';
+import { bucketName, type Period } from '../lib/format';
 
 export interface Series { key: string; label: string; tone: string }
 interface Props {
   title: string;
+  unit: Period['unit'];
   /** Bucket edges, one more than the number of columns. */
   boundaries: number[];
   series: Series[];
@@ -33,7 +34,7 @@ function column(x: number, y: number, width: number, height: number, rounded: bo
   return `M${x} ${y + height}V${y + r}Q${x} ${y} ${x + r} ${y}H${x + width - r}Q${x + width} ${y} ${x + width} ${y + r}V${y + height}Z`;
 }
 
-export function ColumnChart({ title, boundaries, series, value, format, formatAxis }: Props) {
+export function ColumnChart({ title, unit, boundaries, series, value, format, formatAxis }: Props) {
   const heading = useId();
   const frame = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(720);
@@ -92,16 +93,16 @@ export function ColumnChart({ title, boundaries, series, value, format, formatAx
         {series.map(s => <li key={s.key}><i className={`swatch ${s.tone}`} aria-hidden="true" />{s.label}</li>)}
       </ul>}
       {table ? <div className="scroll" role="group" aria-labelledby={heading} tabIndex={0}><table>
-        <thead><tr><th scope="col">Day</th>{series.map(s => <th scope="col" key={s.key}>{s.label}</th>)}{series.length > 1 && <th scope="col">Total</th>}</tr></thead>
+        <thead><tr><th scope="col">{unit === 'day' ? 'Day' : 'Month'}</th>{series.map(s => <th scope="col" key={s.key}>{s.label}</th>)}{series.length > 1 && <th scope="col">Total</th>}</tr></thead>
         <tbody>{buckets.map((bucket, index) => bucket.total !== null && <tr key={boundaries[index]}>
-          <th scope="row">{day(boundaries[index])}</th>
+          <th scope="row">{bucketName(boundaries[index], unit)}</th>
           {bucket.values.map((v, i) => <td key={series[i].key}>{v === null ? '–' : format(v)}</td>)}
           {series.length > 1 && <td>{format(bucket.total)}</td>}
         </tr>)}</tbody>
       </table></div> : <div className="chart" ref={frame}>
         <svg
           viewBox={`0 0 ${width} ${HEIGHT}`} height={HEIGHT} role="img" tabIndex={0}
-          aria-label={`${title}, by day. Use the arrow keys to read each day, or choose Show table.`}
+          aria-label={`${title}. Use the arrow keys to read each ${unit}, or choose Show table.`}
           onPointerMove={point} onPointerLeave={() => setActive(null)} onBlur={() => setActive(null)} onKeyDown={step}
         >
           {steps.map(tick => {
@@ -122,7 +123,7 @@ export function ColumnChart({ title, boundaries, series, value, format, formatAx
                 base -= height + (i > 0 ? GAP : 0);
                 return <path key={s.tone} className={s.tone} d={column(x, base, bar, height, i === drawn.length - 1)} />;
               })}
-              {index % every === 0 && <text x={LEFT + index * band + band / 2} y={HEIGHT - 8} textAnchor="middle">{day(boundaries[index])}</text>}
+              {index % every === 0 && <text x={LEFT + index * band + band / 2} y={HEIGHT - 8} textAnchor="middle">{bucketName(boundaries[index], unit)}</text>}
             </g>;
           })}
         </svg>
@@ -133,7 +134,7 @@ export function ColumnChart({ title, boundaries, series, value, format, formatAx
               ? { left: LEFT + (active + 1) * band + 6 }
               : { right: width - LEFT - active * band + 6 }}
           >
-            <p>{day(boundaries[active])}</p>
+            <p>{bucketName(boundaries[active], unit)}</p>
             {buckets[active].total === null ? <p>Nothing recorded</p> : <dl>
               {series.map((s, i) => <div key={s.key}>
                 <dd>{buckets[active].values[i] === null ? '–' : format(buckets[active].values[i]!)}</dd>

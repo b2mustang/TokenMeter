@@ -32,8 +32,21 @@ export function dayBoundaries(days: number, now = new Date()): number[] {
     new Date(now.getFullYear(), now.getMonth(), now.getDate() - days + 1 + index).getTime());
 }
 
+/** `months` calendar months, of which the last one ends with today. */
+export function monthBoundaries(months: number, now = new Date()): number[] {
+  const starts = Array.from({ length: months }, (_, index) =>
+    new Date(now.getFullYear(), now.getMonth() - months + 1 + index, 1).getTime());
+  return [...starts, new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime()];
+}
+
+export interface Period { unit: 'day' | 'month'; count: number }
+export const boundariesOf = ({ unit, count }: Period) => unit === 'day' ? dayBoundaries(count) : monthBoundaries(count);
+
 export const day = (ms: number, withYear = false) =>
   new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(withYear && { year: 'numeric' }) });
+/** Names a day or a month by its start. */
+export const bucketName = (ms: number, unit: Period['unit']) =>
+  unit === 'day' ? day(ms) : new Date(ms).toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
 export const moment = (ms: number) => new Date(ms).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 export const exact = (value: bigint | number) => value.toLocaleString();
 export const compact = (value: bigint | number) =>

@@ -78,7 +78,7 @@ You can also choose a level at which TokenMeter alerts you. Each allowance windo
 
 ## Your data
 
-**Export CSV** and **Export JSON** save the chosen period in your Downloads folder. TokenMeter deletes nothing on its own. **Delete history** under **Sources** removes what was recorded from one source and leaves the logs of the tool alone.
+**Export CSV** and **Export JSON** save the chosen period in your Downloads folder, by day or, for 12 months, by month. Older records stay in the database, but the window and the exports do not reach them yet. TokenMeter deletes nothing on its own. **Delete history** under **Sources** removes what was recorded from one source and leaves the logs of the tool alone.
 
 | System | Folder |
 | --- | --- |
