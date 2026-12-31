@@ -323,6 +323,8 @@ pub struct CompanyRow {
 pub struct PersonView {
     pub name: String,
     pub computers: usize,
+    /// Whether a shared model server also counted for this person.
+    pub model_server: bool,
     /// By the clock of the computer that reported last.
     pub reported_at_ms: i64,
     pub rows: Vec<CompanyRow>,

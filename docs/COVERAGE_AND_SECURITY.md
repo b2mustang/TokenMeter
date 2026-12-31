@@ -41,9 +41,10 @@ What the sources cannot see is listed with each of them: [Claude Code](TM006_VAL
 | Consent | Every source is off at first. Nothing is read or written before the first choice. | Service tests |
 | Stored content | Readers take only named numeric fields, model names, times and identifiers. Identifiers are stored as keyed digests. | Tests search every written file for prompt, reply, path, key and token markers |
 | Internet | TokenMeter itself opens no connection to the internet and has no updater or telemetry. It connects to a report server only after the user entered its code. If Codex limits are on, the user's own Codex contacts OpenAI. | Review of every connection and started program in the source |
-| Local network | Gateways listen on 127.0.0.1 only, need a random token and reach one loopback runtime. | Gateway tests, including foreign hosts, absolute addresses and `CONNECT` |
+| Local network | The desktop's gateways listen on 127.0.0.1 only, need a random token and reach one loopback runtime. | Gateway tests, including foreign hosts, absolute addresses and `CONNECT` |
 | Shared folder | Off by default. Only counts under an entered name are written, and only from the time in which reporting is on. Files in the folder are read as untrusted: limited, strictly checked and never followed as links. | Tests with damaged, forged, copied, oversized and linked files; a search of the report for prompt, path and identifier markers |
 | Report server | A program of its own that nobody has to use. TLS 1.3 only, one accepted certificate, a personal key for each person, and names that the server assigns. See [Report server](REPORT_SERVER.md#how-it-is-protected). | Tests over TLS with other certificates, keys, names and rights, and without TLS |
+| Shared model server | An optional part of the report server's program. It needs a certificate or the explicit choice `--unprotected`, and a personal key for each person. It passes on only the use of models, to one port on the same computer. See [Shared model server](MODEL_SERVER.md#how-it-is-protected). | Tests over TLS with a synthetic model server, other keys and refused commands; a search of every written file for prompt, reply and key markers |
 | Other programs | Only `codex`, `nvidia-smi` and the system's own command to stop a process that TokenMeter started. All are started by absolute path without a shell. | Source review, tests with a synthetic Codex |
 | Provider accounts | No password, token or browser session of a provider is read. Codex is asked for limits and nothing else. | Tests check the exact requests |
 | Own secrets | One key in the credential store of the system. Without it nothing is collected. A personal key for a report server is kept in the same way. | Service tests; the real store of each system in CI |
@@ -60,7 +61,7 @@ Known limits: another program that runs as the same user can read the database a
 
 - `serde_json` 1.0.154 had three advisories. The desktop now uses 1.0.157, which corrects them. The published stack overflow (RUSTSEC-2026-0650) was tried with Claude Code and Codex log lines on the old version. It had no effect, because these readers never build the general structure in which it happens.
 - `chrono` is listed as unmaintained. It is in the lockfile for a platform or feature that the desktop does not use.
-- No advisory was found for the other 489 crates.
+- No advisory was found for the other 492 crates.
 
 `npm audit` found nothing in the four packages of the window. It lists two moderate findings in `minimatch` and one of its parts, which only the style checker uses during development. Every corrected release was less than a week old, so the update waits.
 
@@ -69,7 +70,7 @@ Known limits: another program that runs as the same user can read the database a
 - The desktop links 342 other crates on at least one platform. Nearly all offer MIT or Apache-2.0. The exceptions are Unicode-3.0 (18 crates of ICU data and code), BSD-3-Clause (`alloc-no-stdlib`, `alloc-stdlib`, `subtle`, and parts of `brotli` and `aws-lc-sys`), ISC (`rustls-webpki`, `untrusted`, and parts of `aws-lc-rs` and `aws-lc-sys`), Zlib (`foldhash`) and MPL-2.0 (`cssparser`, `cssparser-macros`, `dtoa-short`, `option-ext`, `selectors`). They are used unchanged.
 - React, React DOM, Scheduler and the Tauri API for the window are MIT, or MIT or Apache-2.0.
 - The encryption for the report server comes from `rustls` with AWS-LC, which is C code that is compiled into the desktop.
-- `tokenmeter-server` links a few more crates, such as `rcgen`. It is in no package yet and needs its own notices first.
+- `tokenmeter-server` links a few more crates, such as `rcgen` and, on Linux and macOS, `signal-hook-registry`. It is in no package yet and needs its own notices first.
 - All notices are in `THIRD-PARTY-NOTICES.txt`, which every package contains. CI fails if a linked crate has none.
 - No source of another application was copied, so the reuse gate ([TM-011](https://github.com/b2mustang/TokenMeter/issues/11)) has not been used.
 - TokenMeter itself has no license yet. Until the owner decides, nobody else has permission to use or change it, although the repository is visible.

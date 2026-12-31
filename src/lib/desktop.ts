@@ -84,7 +84,7 @@ const reporting = record({
 const companyRow = record({ ...usageFields, task: nullable(text) });
 const company = record({
   fromDay: text, unreadable: count,
-  people: list(record({ name: text, computers: count, reportedAtMs: instant, rows: list(companyRow) })),
+  people: list(record({ name: text, computers: count, modelServer: flag, reportedAtMs: instant, rows: list(companyRow) })),
 });
 
 const rates = list(record({

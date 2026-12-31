@@ -99,16 +99,16 @@ export function company(now = Date.now()) {
   return {
     fromDay: '2026-01-01', unreadable: 0,
     people: [
-      { name: 'Alex Example', computers: 1, reportedAtMs: now - 600_000, rows: [task(null, row('codexHistory', 'synthetic-code', 0, 12, 300_000, 9_000))] },
+      { name: 'Alex Example', computers: 1, modelServer: false, reportedAtMs: now - 600_000, rows: [task(null, row('codexHistory', 'synthetic-code', 0, 12, 300_000, 9_000))] },
       {
-        name: 'Dana Example', computers: 2, reportedAtMs: now - 7_200_000,
+        name: 'Dana Example', computers: 2, modelServer: true, reportedAtMs: now - 7_200_000,
         rows: [
           task(null, row('claudeHistory', 'synthetic-large', 0, 20, 500_000, 20_000)),
           task('Fix the login page', row('claudeHistory', 'synthetic-large', 0, 10, 100_000, 5_000)),
           task('Fix the login page', row('ollama', 'synthetic-local:8b', 0, 4, 9_000, 1_000)),
         ],
       },
-      { name: 'Kim Example', computers: 1, reportedAtMs: now - 86_400_000, rows: [] },
+      { name: 'Kim Example', computers: 1, modelServer: false, reportedAtMs: now - 86_400_000, rows: [] },
     ],
   };
 }

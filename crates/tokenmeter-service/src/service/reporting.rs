@@ -514,6 +514,7 @@ impl Service {
         let people = folder.people.into_iter().map(|person| PersonView {
             name: person.name,
             computers: person.computers,
+            model_server: person.model_server,
             reported_at_ms: person.reported_at_ms,
             rows: merge(person.rows, |row| {
                 (row.source, row.model.clone(), row.task.clone())

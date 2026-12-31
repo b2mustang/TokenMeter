@@ -99,6 +99,8 @@ In a company with its own network, TokenMeter can report your token counts to a 
 
 You can also read the reports without reporting yourself. [Company reports](COMPANY_REPORTS.md) lists what a report contains, who can read it and how to set up the folder.
 
+A company can also count the use of its own Ollama or LM Studio, without TokenMeter on each computer. See [Shared model server](MODEL_SERVER.md).
+
 ## Background and alerts
 
 Under **Settings** you can keep TokenMeter collecting after you close the window. On Windows and macOS its icon then stays in the taskbar or menu bar, and **Quit TokenMeter** is in its menu. On Linux, start TokenMeter again to see the window. To quit there, turn the setting off and close the window.

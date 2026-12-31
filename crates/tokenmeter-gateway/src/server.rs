@@ -1,5 +1,6 @@
-//! The loopback HTTP server. It listens on 127.0.0.1 only, requires a token and
-//! connects to one approved loopback address, whatever a request asks for.
+//! The HTTP server. For the desktop it listens on 127.0.0.1 only. It requires a
+//! token and connects to one approved loopback address, whatever a request asks
+//! for.
 use std::convert::Infallible;
 use std::error::Error;
 use std::fmt;
@@ -18,6 +19,7 @@ use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode, Uri};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use tokenmeter_core::storage::Provider;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Semaphore, mpsc};
 use tokio::task::{JoinHandle, JoinSet};
@@ -27,6 +29,8 @@ use crate::record::ObservedRequest;
 
 pub const MAX_REQUEST_BYTES: usize = 64 << 20;
 const MAX_CONNECTIONS: usize = 64;
+#[cfg(feature = "shared")]
+const MAX_SHARED_CONNECTIONS: usize = 256;
 const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const DISCARD_TIMEOUT: Duration = Duration::from_secs(2);
@@ -131,10 +135,30 @@ fn count(counter: &AtomicU64) {
     counter.fetch_add(1, Ordering::Relaxed);
 }
 
-struct Shared {
+pub(crate) enum Access {
+    /// Everything on this computer that knows the token.
+    Token(AccessToken),
+    #[cfg(feature = "shared")]
+    People(Arc<dyn crate::shared::People>),
+}
+
+/// The outcome of a check that succeeded: whose key it was, if there are several.
+type Person = Option<[u8; 16]>;
+
+impl Access {
+    fn check(&self, candidate: &[u8]) -> Option<Person> {
+        match self {
+            Self::Token(token) => token.matches(candidate).then_some(None),
+            #[cfg(feature = "shared")]
+            Self::People(people) => people.person(candidate).map(Some),
+        }
+    }
+}
+
+pub(crate) struct Shared {
     provider: Provider,
     upstream: SocketAddr,
-    token: AccessToken,
+    access: Access,
     observed: mpsc::Sender<ObservedRequest>,
     counters: Counters,
 }
@@ -153,29 +177,51 @@ impl Gateway {
         config: GatewayConfig,
         observed: mpsc::Sender<ObservedRequest>,
     ) -> Result<Self, GatewayError> {
-        if !matches!(config.provider, Provider::Ollama | Provider::LmStudio) {
+        let listen = SocketAddr::from((Ipv4Addr::LOCALHOST, config.port));
+        let access = Access::Token(config.token);
+        let (provider, upstream) = (config.provider, config.upstream);
+        Self::listen(
+            listen,
+            provider,
+            upstream,
+            access,
+            observed,
+            Transport::Plain,
+        )
+        .await
+    }
+
+    pub(crate) async fn listen(
+        listen: SocketAddr,
+        provider: Provider,
+        upstream: SocketAddr,
+        access: Access,
+        observed: mpsc::Sender<ObservedRequest>,
+        transport: Transport,
+    ) -> Result<Self, GatewayError> {
+        if !matches!(provider, Provider::Ollama | Provider::LmStudio) {
             return Err(GatewayError::UnsupportedProvider);
         }
-        if !config.upstream.ip().is_loopback() || config.upstream.port() == 0 {
+        if !upstream.ip().is_loopback() || upstream.port() == 0 {
             return Err(GatewayError::InvalidUpstream);
         }
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, config.port))
+        let listener = TcpListener::bind(listen)
             .await
             .map_err(|_| GatewayError::PortUnavailable)?;
         let address = listener
             .local_addr()
             .map_err(|_| GatewayError::PortUnavailable)?;
-        if address.port() == config.upstream.port() {
+        if address.port() == upstream.port() {
             return Err(GatewayError::InvalidUpstream);
         }
         let shared = Arc::new(Shared {
-            provider: config.provider,
-            upstream: config.upstream,
-            token: config.token,
+            provider,
+            upstream,
+            access,
             observed,
             counters: Counters::default(),
         });
-        let task = tokio::spawn(accept(listener, shared.clone()));
+        let task = tokio::spawn(accept(listener, shared.clone(), transport));
         Ok(Self {
             address,
             shared,
@@ -212,8 +258,21 @@ impl Drop for Gateway {
     }
 }
 
-async fn accept(listener: TcpListener, shared: Arc<Shared>) {
-    let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+/// How bytes cross the way between a client and this gateway.
+#[derive(Clone)]
+pub(crate) enum Transport {
+    Plain,
+    #[cfg(feature = "shared")]
+    Tls(tokio_rustls::TlsAcceptor),
+}
+
+async fn accept(listener: TcpListener, shared: Arc<Shared>, transport: Transport) {
+    let most = match shared.access {
+        Access::Token(_) => MAX_CONNECTIONS,
+        #[cfg(feature = "shared")]
+        Access::People(_) => MAX_SHARED_CONNECTIONS,
+    };
+    let slots = Arc::new(Semaphore::new(most));
     // Dropped with this task, which ends every open connection.
     let mut connections = JoinSet::new();
     loop {
@@ -226,27 +285,41 @@ async fn accept(listener: TcpListener, shared: Arc<Shared>) {
         };
         while connections.try_join_next().is_some() {}
         let _ = stream.set_nodelay(true);
-        let shared = shared.clone();
+        let (shared, transport) = (shared.clone(), transport.clone());
         connections.spawn(async move {
-            let service = service_fn(move |request| {
-                let shared = shared.clone();
-                async move { Ok::<_, Infallible>(handle(request, shared).await) }
-            });
-            // One request per connection, so a disconnect always belongs to it.
-            let _ = hyper::server::conn::http1::Builder::new()
-                .timer(TokioTimer::new())
-                .header_read_timeout(HEADER_TIMEOUT)
-                .keep_alive(false)
-                .serve_connection(TokioIo::new(stream), service)
-                .await;
+            match transport {
+                Transport::Plain => serve(stream, shared).await,
+                #[cfg(feature = "shared")]
+                Transport::Tls(tls) => {
+                    let accepted = tokio::time::timeout(HEADER_TIMEOUT, tls.accept(stream));
+                    if let Ok(Ok(stream)) = accepted.await {
+                        serve(stream, shared).await;
+                    }
+                }
+            }
             drop(slot);
         });
     }
 }
 
+async fn serve(stream: impl AsyncRead + AsyncWrite + Unpin, shared: Arc<Shared>) {
+    let service = service_fn(move |request| {
+        let shared = shared.clone();
+        async move { Ok::<_, Infallible>(handle(request, shared).await) }
+    });
+    // One request per connection, so a disconnect always belongs to it.
+    let _ = hyper::server::conn::http1::Builder::new()
+        .timer(TokioTimer::new())
+        .header_read_timeout(HEADER_TIMEOUT)
+        .keep_alive(false)
+        .serve_connection(TokioIo::new(stream), service)
+        .await;
+}
+
 /// Reports a request that reached the runtime exactly once, however it ends.
 struct Recorder {
     observer: Option<Observer>,
+    person: Person,
     shared: Arc<Shared>,
 }
 
@@ -262,6 +335,7 @@ impl Recorder {
                 .observed
                 .try_send(ObservedRequest {
                     id,
+                    person: self.person,
                     provider: self.shared.provider,
                     ended_at_ms: now_ms(),
                     outcome: reading.outcome,
@@ -412,19 +486,24 @@ fn strip_connection_headers(headers: &mut HeaderMap) {
     }
 }
 
-/// Check the token and return the path to forward. The token is accepted as the
-/// first path segment, for clients that only take a base URL, or as a bearer or
-/// API key header. It is removed everywhere, so the runtime never receives it.
-fn authorize(token: &AccessToken, uri: &Uri, headers: &mut HeaderMap) -> Option<PathAndQuery> {
-    let mut authorized = false;
+/// Check the token and return whose it is and the path to forward. The token is
+/// accepted as the first path segment, for clients that only take a base URL, or
+/// as a bearer or API key header. It is removed everywhere, so the runtime never
+/// receives it.
+fn authorize(
+    access: &Access,
+    uri: &Uri,
+    headers: &mut HeaderMap,
+) -> Option<(Person, PathAndQuery)> {
+    let mut authorized = None;
     for name in [header::AUTHORIZATION, HeaderName::from_static("x-api-key")] {
-        let present = headers.get_all(&name).iter().any(|value| {
+        let person = headers.get_all(&name).iter().find_map(|value| {
             let value = value.as_bytes();
-            token.matches(value.strip_prefix(b"Bearer ").unwrap_or(value))
+            access.check(value.strip_prefix(b"Bearer ").unwrap_or(value))
         });
-        if present {
+        if person.is_some() {
             headers.remove(&name);
-            authorized = true;
+            authorized = person;
         }
     }
     let path = uri.path();
@@ -432,19 +511,19 @@ fn authorize(token: &AccessToken, uri: &Uri, headers: &mut HeaderMap) -> Option<
         Some((first, _)) => (first, &path[first.len() + 1..]),
         None => (&path[1..], "/"),
     };
-    let path = if token.matches(first.as_bytes()) {
-        authorized = true;
-        rest
-    } else {
-        path
+    let path = match access.check(first.as_bytes()) {
+        Some(person) => {
+            authorized = Some(person);
+            rest
+        }
+        None => path,
     };
-    if !authorized {
-        return None;
-    }
-    match uri.query() {
+    let person = authorized?;
+    let target = match uri.query() {
         Some(query) => format!("{path}?{query}").parse().ok(),
         None => path.parse().ok(),
-    }
+    };
+    Some((person, target?))
 }
 
 fn exceeds_limit(error: &hyper::Error) -> bool {
@@ -465,11 +544,19 @@ async fn handle(request: Request<Incoming>, shared: Arc<Shared>) -> Outgoing {
         const INVALID: &str = r#"{"error":"invalid request"}"#;
         return refuse(StatusCode::BAD_REQUEST, INVALID, &parts.headers, body).await;
     }
-    let Some(target) = authorize(&shared.token, &parts.uri, &mut parts.headers) else {
+    let authorized = authorize(&shared.access, &parts.uri, &mut parts.headers);
+    let Some((person, target)) = authorized else {
         count(&shared.counters.refused);
         const TOKEN: &str = r#"{"error":"missing or invalid gateway token"}"#;
         return refuse(StatusCode::UNAUTHORIZED, TOKEN, &parts.headers, body).await;
     };
+    #[cfg(feature = "shared")]
+    if matches!(shared.access, Access::People(_))
+        && !crate::shared::is_use(shared.provider, &parts.method, target.path())
+    {
+        const USE: &str = r#"{"error":"this gateway only passes on the use of models"}"#;
+        return refuse(StatusCode::FORBIDDEN, USE, &parts.headers, body).await;
+    }
     const TOO_LARGE: &str = r#"{"error":"request is too large for the gateway"}"#;
     if body.size_hint().lower() > MAX_REQUEST_BYTES as u64 {
         let status = StatusCode::PAYLOAD_TOO_LARGE;
@@ -500,6 +587,7 @@ async fn handle(request: Request<Incoming>, shared: Arc<Shared>) -> Outgoing {
             Some(protocol) => {
                 recorder = Some(Recorder {
                     observer: Some(Observer::new(shared.provider, protocol)),
+                    person,
                     shared: shared.clone(),
                 });
             }

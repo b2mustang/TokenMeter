@@ -43,7 +43,8 @@ pub fn is_label(text: &str, longest: usize) -> bool {
         && !text.chars().any(char::is_control)
 }
 
-fn is_model(text: &str) -> bool {
+/// A model name that can be part of a report.
+pub fn is_model(text: &str) -> bool {
     text.len() <= LONGEST_MODEL
         && text.starts_with(|c: char| c.is_ascii_alphanumeric())
         && (text.bytes()).all(|b| b.is_ascii_alphanumeric() || b"_-./:".contains(&b))
@@ -215,6 +216,16 @@ pub struct Row {
     pub counts: Counts,
 }
 
+/// Who counted.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Origin {
+    /// The TokenMeter on a person's computer.
+    Computer,
+    /// The company's gateway in front of a shared model server.
+    ModelServer,
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Report {
@@ -223,6 +234,7 @@ pub struct Report {
     /// A random number for this installation. It says nothing about the person
     /// or the computer.
     pub id: Uuid,
+    pub origin: Origin,
     /// As the person or the company entered it.
     pub name: String,
     pub reported_at_ms: i64,
@@ -239,6 +251,7 @@ impl Report {
             format: FORMAT.into(),
             version: VERSION,
             id,
+            origin: Origin::Computer,
             name,
             reported_at_ms,
             rows,
@@ -255,7 +268,7 @@ impl Report {
     /// Read one report of a folder. None if it is damaged, too large or not a
     /// plain file.
     pub fn read(folder: &Path, id: Uuid) -> Option<Self> {
-        let path = folder.join(name(id));
+        let path = folder.join(file_name(id));
         // Not a link, a device or a folder.
         if !fs::symlink_metadata(&path).ok()?.is_file() {
             return None;
@@ -300,7 +313,8 @@ impl Report {
             .open(&temporary)?;
         let written = file.write_all(&content).and_then(|()| file.sync_all());
         drop(file);
-        let replaced = written.and_then(|()| fs::rename(&temporary, folder.join(name(self.id))));
+        let replaced =
+            written.and_then(|()| fs::rename(&temporary, folder.join(file_name(self.id))));
         if replaced.is_err() {
             let _ = fs::remove_file(&temporary);
         }
@@ -308,7 +322,8 @@ impl Report {
     }
 }
 
-fn name(id: Uuid) -> String {
+/// The name of a report's file in any folder.
+pub fn file_name(id: Uuid) -> String {
     format!("{PREFIX}{id}{SUFFIX}")
 }
 
@@ -318,6 +333,8 @@ fn name(id: Uuid) -> String {
 pub struct Person {
     pub name: String,
     pub computers: usize,
+    /// Whether a shared model server also counted for this person.
+    pub model_server: bool,
     /// When the newest of the reports was written, by that computer's clock.
     pub reported_at_ms: i64,
     /// In order of day, source, model and task, with no two alike.
@@ -393,10 +410,14 @@ impl Collection {
             .or_insert_with(|| Person {
                 name: report.name,
                 computers: 0,
+                model_server: false,
                 reported_at_ms: 0,
                 rows: Vec::new(),
             });
-        person.computers += 1;
+        match report.origin {
+            Origin::Computer => person.computers += 1,
+            Origin::ModelServer => person.model_server = true,
+        }
         person.reported_at_ms = person.reported_at_ms.max(report.reported_at_ms);
         person.rows.extend(report.rows);
     }
@@ -426,7 +447,7 @@ pub fn report_ids(folder: &Path) -> io::Result<Vec<Uuid>> {
             .to_str()
             .and_then(|f| f.strip_prefix(PREFIX)?.strip_suffix(SUFFIX));
         let id = id.and_then(|id| Uuid::parse_str(id).ok());
-        ids.extend(id.filter(|id| file == *name(*id)));
+        ids.extend(id.filter(|id| file == *file_name(*id)));
     }
     Ok(ids)
 }

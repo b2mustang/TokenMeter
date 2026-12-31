@@ -81,7 +81,7 @@ export function Company({ working, onExport }: { working: boolean; onExport: (fo
               <Sums rows={everyone} /><td />
             </tr>
             {people.map(p => <tr key={p.name}>
-              <th scope="row"><button type="button" className="link" aria-pressed={p === person} onClick={() => setChosen(p.name)}>{p.name}</button>{p.computers > 1 && <small>{plural(p.computers, 'computer')}</small>}</th>
+              <th scope="row"><button type="button" className="link" aria-pressed={p === person} onClick={() => setChosen(p.name)}>{p.name}</button>{(p.computers > 1 || p.modelServer) && <small>{[p.computers > 0 && plural(p.computers, 'computer'), p.modelServer && 'model server'].filter(Boolean).join(', ')}</small>}</th>
               <Sums rows={p.rows} /><td>{dateTime(p.reportedAtMs)}</td>
             </tr>)}
           </tbody>

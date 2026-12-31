@@ -546,7 +546,7 @@ describe('company reports', () => {
     await open({ export_company_report: () => 'synthetic-company.csv' });
     await screen.findByRole('heading', { name: 'Usage by person' });
     const people = table('Usage by person').getAllByRole('rowheader').map(h => h.textContent);
-    expect(people).toEqual(['Everyone3 people', 'Dana Example2 computers', 'Alex Example', 'Kim Example']);
+    expect(people).toEqual(['Everyone3 people', 'Dana Example2 computers, model server', 'Alex Example', 'Kim Example']);
     expect(cells('Usage by person', /Everyone/).slice(0, 2)).toEqual(['46', '944,000']);
     expect(cells('Usage by person', /Dana/).slice(0, 2)).toEqual(['34', '635,000']);
     // A person without usage in this period is not the same as a person with zero tokens.

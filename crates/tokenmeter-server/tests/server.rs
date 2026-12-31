@@ -245,7 +245,7 @@ fn the_command_line_sets_up_a_server_and_manages_people() {
     assert_eq!(program(&["remove", folder, "Alex Example"]).0, Some(0));
     assert_eq!(program(&["remove", folder, "Kim Example"]).0, Some(1));
     let listed = program(&["list", folder]).1;
-    let expected = "Alex Example: no access\nDana Example: reports and reads everyone\n";
+    let expected = "Alex Example: no access\nDana Example: reports, reads everyone\n";
     assert_eq!(listed.replace("\r\n", "\n"), expected);
     for wrong in [&[][..], &["run"], &["add", folder], &["setup", folder]] {
         let (status, text) = program(wrong);

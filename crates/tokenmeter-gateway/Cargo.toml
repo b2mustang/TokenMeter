@@ -13,6 +13,12 @@ http-body-util = "=0.1.5"
 hyper = { version = "=1.13.0", features = ["client", "http1", "server"] }
 hyper-util = { version = "=0.1.21", features = ["tokio"] }
 tokio = { version = "=1.54.1", features = ["net", "rt", "sync", "time"] }
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws_lc_rs"], optional = true }
+
+[features]
+# In front of a model server that several people use over a network. The desktop
+# is built without it.
+shared = ["dep:tokio-rustls"]
 
 [dev-dependencies]
 tokio = { version = "=1.54.1", features = ["io-util", "macros", "rt-multi-thread"] }

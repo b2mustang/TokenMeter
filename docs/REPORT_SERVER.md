@@ -8,6 +8,8 @@
 
 It is a separate program without a window. The desktop app never accepts connections from the network. Use the server only inside your network, not on the internet.
 
+The same program can also count what people use on the company's own Ollama or LM Studio. See [Shared model server](MODEL_SERVER.md).
+
 ## Set it up
 
 There is no package yet. Build the program on the system on which it will run, as described in [Development](DEVELOPMENT.md):
@@ -46,8 +48,8 @@ People with `--reader` then have a **Company** page.
 | Command | Effect |
 | --- | --- |
 | `add <folder> <person>` | Gives access. For a person who already has access, it replaces the code and the reader right. |
-| `remove <folder> <person>` | Takes the access away at once. The reports stay. |
-| `list <folder>` | Shows who has access. |
+| `remove <folder> <person>` | Takes every access away at once. The reports stay. |
+| `list <folder>` | Shows who has access to what. |
 
 All of them work while the server runs. A person who is added again under the same name continues their old reports, so nothing counts twice.
 
@@ -72,10 +74,10 @@ What this does not do:
 
 | File | Content |
 | --- | --- |
-| `server.json` | Address in the codes and address to listen on |
+| `server.json` | Address in the codes, address to listen on and settings of a shared model server |
 | `certificate.der`, `private-key.der` | The identity of the server |
 | `people.json` | Names, rights and digests of the keys |
-| `reports/` | One file per installation, in the [format of a shared folder](COMPANY_REPORTS.md#file-format) |
+| `reports/` | One file per installation, and one per person who used a shared model server, in the [format of a shared folder](COMPANY_REPORTS.md#file-format) |
 
 A TokenMeter on the same computer can also open `reports/` as a shared folder. To delete reports, stop the server and delete their files.
 

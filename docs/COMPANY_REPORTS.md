@@ -10,7 +10,7 @@ There are two ways to collect the reports. Both use the same reports and show th
 | Names | Each person enters their own | The administrator assigns them, with a personal key |
 | Who sees the reports | Everyone who can open the folder | Only people with the reader right |
 
-A server that counts tokens in front of a shared model server ([TM-015](BACKLOG.md)) is planned and does not exist yet.
+If people share the company's own Ollama or LM Studio, the report server can also count there. See [Shared model server](MODEL_SERVER.md).
 
 This page describes the shared folder and everything that both ways have in common.
 
@@ -75,6 +75,7 @@ One file per installation, named `tokenmeter-report-<id>.json`:
   "format": "tokenmeter-report",
   "version": 1,
   "id": "6f0c0f4e-7d5e-4c1b-9d7a-1f2e3d4c5b6a",
+  "origin": "computer",
   "name": "Dana Example",
   "reportedAtMs": 1767182400000,
   "rows": [
@@ -101,6 +102,7 @@ One file per installation, named `tokenmeter-report-<id>.json`:
 ```
 
 - `id` is a random number that is used for nothing else.
+- `origin` is `computer`, or `modelServer` for counts of the company's gateway in front of a shared model server.
 - `source` is `claudeHistory`, `codexHistory`, `ollama` or `lmStudio`.
 - `known` is `null` if no request reported that count. That is not zero. `unknownRequests` says how many did not report it.
 - `input` includes `cacheRead` and `cacheWrite`, and `output` includes `reasoning`.

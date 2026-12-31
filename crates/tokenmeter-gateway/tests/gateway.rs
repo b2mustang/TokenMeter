@@ -548,3 +548,112 @@ async fn observations_are_stored_once_and_without_text() {
     drop(db);
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+#[cfg(feature = "shared")]
+mod shared {
+    use super::*;
+
+    struct Two;
+
+    impl People for Two {
+        fn person(&self, key: &[u8]) -> Option<[u8; 16]> {
+            match key {
+                b"synthetic-key-of-dana" => Some([1; 16]),
+                b"synthetic-key-of-alex" => Some([2; 16]),
+                _ => None,
+            }
+        }
+    }
+
+    async fn rig(provider: Provider, upstream: SocketAddr) -> Result<Rig, GatewayError> {
+        let (sender, observed) = mpsc::channel(16);
+        let config = SharedConfig {
+            provider,
+            listen: "127.0.0.1:0".parse().unwrap(),
+            upstream,
+            people: Arc::new(Two),
+            tls: None,
+        };
+        Ok(Rig {
+            gateway: Gateway::start_shared(config, sender).await?,
+            token: AccessToken::generate().unwrap(),
+            observed,
+        })
+    }
+
+    #[tokio::test]
+    async fn requests_belong_to_the_person_whose_key_they_have() {
+        let body = r#"{"model":"synthetic:8b","done":true,"prompt_eval_count":3,"eval_count":2}"#;
+        let runtime = runtime(vec![response("application/json", body)]).await;
+        let mut rig = rig(Provider::Ollama, runtime.address).await.unwrap();
+        let dana = rig.post(
+            "/api/chat",
+            "Authorization: Bearer synthetic-key-of-dana\r\n",
+        );
+        assert!(rig.send(&dana).await.ends_with(body));
+        let first = rig.next().await;
+        assert_eq!(
+            (first.person, first.reported.output),
+            (Some([1; 16]), Some(2))
+        );
+        let alex = rig.post("/synthetic-key-of-alex/v1/chat/completions", "");
+        rig.send(&alex).await;
+        assert_eq!(rig.next().await.person, Some([2; 16]));
+
+        for headers in [
+            "",
+            "Authorization: Bearer synthetic-key-of-kim\r\n",
+            &rig.bearer(),
+        ] {
+            let answer = rig.send(&rig.post("/api/chat", headers)).await;
+            assert!(answer.starts_with("HTTP/1.1 401"));
+        }
+        let requests = runtime.requests.lock().unwrap().join("\n");
+        assert_eq!(requests.matches(PROMPT).count(), 2);
+        assert!(!requests.contains("synthetic-key"));
+    }
+
+    #[tokio::test]
+    async fn people_can_use_models_but_not_manage_them() {
+        let runtime = runtime(vec![response("application/json", "{}")]).await;
+        let rig = rig(Provider::Ollama, runtime.address).await.unwrap();
+        let send = async |method: &str, path: &str| {
+            let key = "x-api-key: synthetic-key-of-dana\r\n";
+            let request = format!("{method} {path} HTTP/1.1\r\nHost: x\r\n{key}\r\n");
+            rig.send(&request).await[9..12].to_owned()
+        };
+        for (method, path) in [
+            ("GET", "/api/tags"),
+            ("GET", "/v1/models"),
+            ("POST", "/api/show"),
+            ("POST", "/api/generate"),
+        ] {
+            assert_eq!(send(method, path).await, "200", "{method} {path}");
+        }
+        for (method, path) in [
+            ("DELETE", "/api/delete"),
+            ("POST", "/api/pull"),
+            ("POST", "/api/create"),
+            ("POST", "/api/push"),
+            ("POST", "/api/copy"),
+            ("POST", "/api/blobs/sha256:0"),
+            ("POST", "//api/pull"),
+            ("POST", "/api/chat/../pull"),
+            ("GET", "/api/unknown"),
+        ] {
+            assert_eq!(send(method, path).await, "403", "{method} {path}");
+        }
+        assert_eq!(runtime.requests.lock().unwrap().len(), 4);
+    }
+
+    #[tokio::test]
+    async fn the_model_server_has_to_be_on_the_same_computer() {
+        for (provider, upstream) in [
+            (Provider::Ollama, "10.0.0.5:11434"),
+            (Provider::Ollama, "127.0.0.1:0"),
+            (Provider::Codex, "127.0.0.1:1"),
+        ] {
+            assert!(rig(provider, upstream.parse().unwrap()).await.is_err());
+        }
+    }
+}

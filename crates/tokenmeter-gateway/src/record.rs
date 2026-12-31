@@ -2,7 +2,7 @@
 use tokenmeter_core::storage::{
     Coverage, Provider, SourceKind, SourceRegistration, Store, StoreError, scoped_identity,
 };
-use tokenmeter_core::usage::{ReportedUsage, UsageDurations};
+use tokenmeter_core::usage::{NormalizedUsage, ReportedUsage, UsageDurations, normalize};
 use tokenmeter_core::usage_store::{
     EventKind, IngestBatch, Outcome, Overlap, SourceIdentity, StreamCheckpoint, UsageObservation,
 };
@@ -18,12 +18,22 @@ pub struct ObservedRequest {
     /// Random, assigned by the gateway. Neither runtime documents a request ID
     /// that is unique across its endpoints.
     pub id: [u8; 32],
+    /// Whose key it had, if the gateway serves several people.
+    pub person: Option<[u8; 16]>,
     pub provider: Provider,
     pub ended_at_ms: i64,
     pub outcome: Outcome,
     pub model: Option<ModelName>,
     pub reported: ReportedUsage,
     pub durations: UsageDurations,
+}
+
+impl ObservedRequest {
+    /// The counts in the form that every source shares. None if they contradict
+    /// each other, which the gateway already treats as not reported.
+    pub fn usage(&self) -> Option<NormalizedUsage> {
+        normalize(semantics(self.provider), self.reported).ok()
+    }
 }
 
 /// Commit requests observed for one consented gateway source. Repeating a batch
