@@ -1,0 +1,45 @@
+# Collection service and validation
+
+`tokenmeter-service` is the headless part of the desktop application. It holds the user's choices, runs the collectors in the background and returns sanitized views. It does not depend on Tauri.
+
+## Consent
+
+- Every source is off at first: Claude Code history, Claude Code quota, Codex history, Ollama, LM Studio and power sensors. Each is turned on separately.
+- Before the first opt-in or rate entry, TokenMeter reads no tool folder and writes no file and no credential.
+- Turning a source off withdraws consent in the database as well as in the profile. Recorded history stays until the user deletes it.
+- Pause stops all recording. Gateways keep forwarding, so tools that use them keep working, and requests made during a pause are not recorded. Log files written during a pause are imported after it, because the tools themselves keep them.
+
+## Storage
+
+| Item | Place |
+| --- | --- |
+| Usage, energy and rates | `tokenmeter.sqlite` in the application data folder |
+| Choices, source identifiers, gateway ports and counts of skipped lines | `profile.json` in the same folder |
+| Claude Code quota callbacks | a separate private folder for each opt-in |
+| Identity key | Windows Credential Manager (this computer only), macOS Keychain or Linux Secret Service |
+
+The identity key is the only secret. It keys the digests of provider identifiers, and gateway tokens are derived from it. It is never written to a file, a log or an export.
+
+If the credential store is unavailable or the key is gone, nothing is collected, and stored history stays readable, exportable and deletable. The key is never replaced silently, because new records would then no longer match old ones and would be counted twice. A Linux desktop without a Secret Service cannot collect.
+
+A lock file prevents two copies from collecting into one folder. A profile without its database, or a database without its profile, is reported and never overwritten.
+
+## Collection
+
+- Logs are found only under `projects` for Claude Code, and `sessions` and `archived_sessions` for Codex. Symbolic links are not followed. Only a digest of each file name is stored.
+- A Codex session that moves to the archive folder is still the same file. A file that became shorter is read again, and records already imported are recognized.
+- Skipped lines, oversized lines, unreadable files, compressed archives and session files without per-response usage are counted and shown as gaps.
+- Deleted history is not imported again from lines that were already read. The tools' own files are never changed.
+- Exports contain the same aggregates as the window. An empty cell or `null` is unknown. An existing file is never replaced.
+
+These cadences are provisional and wait for the owner's decision: logs and quota every 30 seconds, power every 10 seconds.
+
+## Dependencies
+
+`keyring-core` 1.1.1 with one native store per platform (`windows-native-keyring-store` 1.1.0, `apple-native-keyring-store` 1.0.3, `dbus-secret-service-keyring-store` 1.1.0). The `keyring` crate itself was not used because its newest version is a prerelease. All additions are MIT or Apache-2.0, except `subtle` (BSD-3-Clause, Linux). On 2026-12-30 GitHub listed no advisory that affects any of the 29 added package versions.
+
+## Evidence
+
+Thirteen tests drive the whole service against synthetic logs, a synthetic runtime and an in-memory credential store. They cover each statement above that concerns consent, pause, restart, archiving, replacement, a locked or lost key, a second copy, deletion and exports, and they check that prompt, reply, path, key and token markers are absent from every file written. Ten deliberate breakages were each caught by a test.
+
+CI also writes, replaces and deletes one synthetic entry in the real credential store on Windows and macOS. The Linux Secret Service has not been tested, because the runner has none. No real log folder has been read by this service.

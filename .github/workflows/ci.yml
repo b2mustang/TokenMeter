@@ -119,6 +119,10 @@ jobs:
           cargo clippy --workspace --all-targets --locked --target "$TARGET" -- -D warnings
           cargo test --workspace --locked --target "$TARGET"
 
+      - name: Test the credential store of the operating system
+        if: runner.os != 'Linux'
+        run: cargo test -p tokenmeter-service --lib --locked --target "$TARGET" -- --ignored
+
       - name: Build internal native package
         run: npm run tauri -- build --target "$TARGET" --bundles "$BUNDLE" -- --locked
 

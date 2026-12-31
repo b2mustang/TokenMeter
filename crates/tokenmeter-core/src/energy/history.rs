@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use iso_currency::Currency;
-use rusqlite::params;
+use rusqlite::{TransactionBehavior, params};
 use uuid::Uuid;
 
 use super::{RateSeries, price_in_connection};
@@ -28,6 +28,25 @@ pub struct EnergyGroup {
 }
 
 impl Store {
+    /// Delete all energy measured on one host, with its costs and raw samples.
+    /// Sensors and rates remain.
+    pub fn delete_energy_history(&mut self, host: Uuid) -> Result<usize, StoreError> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let host = host.to_string();
+        tx.execute(
+            "DELETE FROM power_samples WHERE sensor_id IN (SELECT sensor_id FROM sensors WHERE host_id=?1)",
+            [&host],
+        )?;
+        let rows = tx.execute(
+            "DELETE FROM energy_estimates WHERE kind='local' AND host_id=?1",
+            [&host],
+        )?;
+        tx.commit()?;
+        Ok(rows)
+    }
+
     /// Energy measured on one host between consecutive UTC boundaries. A row is
     /// counted in the bucket where it starts.
     pub fn energy_breakdown(

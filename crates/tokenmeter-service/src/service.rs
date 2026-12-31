@@ -1,0 +1,1101 @@
+//! One worker thread collects from the sources the user turned on. Commands from
+//! the window share its state and wake it.
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt;
+use std::fs::File;
+use std::net::{Ipv4Addr, SocketAddr};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use serde::Serialize;
+use tokenmeter_claude::collector;
+use tokenmeter_core::energy::{
+    ElectricityRate, RateRepository, RateSeries, RateSource, TaxTreatment,
+};
+use tokenmeter_core::storage::{Store, StoreError, scoped_identity};
+use tokenmeter_core::usage_store::{ModelSelection, TimeSelection, UsageQuery};
+use tokenmeter_gateway::{AccessToken, Gateway, GatewayConfig, ObservedRequest, store_requests};
+use tokenmeter_telemetry::{Meter, Reading, Telemetry};
+use tokio::sync::mpsc as queue;
+use uuid::Uuid;
+
+use crate::export::{self, ExportFormat};
+use crate::logs::{LogImporter, Step};
+use crate::profile::{
+    GatewaySettings, Profile, SourceName, SourceSettings, database, hex, lock_directory,
+    private_directory,
+};
+use crate::secrets::{SecretStore, SecretUnavailable};
+use crate::view::{
+    CostView, EnergyView, GatewayView, Overview, QuotaSetup, RateInput, RateSeriesName, RateView,
+    SensorView, SourceState, SourceView, TaxName, UsageRow, UsageView,
+};
+
+/// Provisional cadences. The owner has not yet chosen product defaults.
+const SCAN_EVERY: Duration = Duration::from_secs(30);
+const SAMPLE_EVERY: Duration = Duration::from_secs(10);
+const DRAIN_EVERY: Duration = Duration::from_secs(2);
+const MAX_SAMPLE_GAP: Duration = Duration::from_secs(30);
+const GATEWAY_QUEUE: usize = 1024;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ServiceError {
+    /// The profile is missing, unreadable or does not match the database.
+    Profile,
+    /// The credential store is unavailable or no longer holds the key.
+    SecretStore,
+    /// Another TokenMeter is already collecting into the same folder.
+    InUse,
+    Storage,
+    Busy,
+    Random,
+    InvalidInput,
+    /// A rate must start after the current one, and not in the future.
+    RateOrder,
+    Export,
+}
+
+impl fmt::Display for ServiceError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+impl std::error::Error for ServiceError {}
+impl From<SecretUnavailable> for ServiceError {
+    fn from(_: SecretUnavailable) -> Self {
+        Self::SecretStore
+    }
+}
+impl From<StoreError> for ServiceError {
+    fn from(error: StoreError) -> Self {
+        match error {
+            StoreError::Busy => Self::Busy,
+            _ => Self::Storage,
+        }
+    }
+}
+
+/// Every location the service may use. The window cannot change them.
+#[derive(Clone, Debug)]
+pub struct Config {
+    pub data_dir: PathBuf,
+    pub claude_home: Option<PathBuf>,
+    pub codex_home: Option<PathBuf>,
+    /// The loopback ports of the local runtimes, normally 11434 and 1234.
+    pub ollama_port: u16,
+    pub lm_studio_port: u16,
+    /// The installed `tokenmeter-claude` status line helper.
+    pub quota_helper: Option<PathBuf>,
+    pub export_dir: Option<PathBuf>,
+}
+
+struct RunningGateway {
+    gateway: Gateway,
+    observed: queue::Receiver<ObservedRequest>,
+    /// Observations read from the queue that are not stored yet.
+    unsaved: Vec<ObservedRequest>,
+}
+
+struct State {
+    profile: Option<Profile>,
+    /// None also when the credential store failed. Nothing is collected then.
+    key: Option<[u8; 32]>,
+    lock: Option<File>,
+    problem: Option<ServiceError>,
+    store: Option<Store>,
+    logs: BTreeMap<SourceName, LogImporter>,
+    gateways: BTreeMap<SourceName, RunningGateway>,
+    meter: Option<Meter>,
+    sensors: Option<Vec<SensorView>>,
+    quota: Option<serde_json::Value>,
+    last_success: BTreeMap<SourceName, i64>,
+    failing: BTreeSet<SourceName>,
+    unsaved_gaps: bool,
+}
+
+enum Signal {
+    /// Apply the settings and look for new data now.
+    Refresh,
+    Stop,
+}
+
+impl Config {
+    fn runtime_port(&self, name: SourceName) -> Option<u16> {
+        match name {
+            SourceName::Ollama => Some(self.ollama_port),
+            SourceName::LmStudio => Some(self.lm_studio_port),
+            _ => None,
+        }
+    }
+}
+
+pub struct Service {
+    config: Config,
+    secrets: Arc<dyn SecretStore>,
+    state: Arc<Mutex<State>>,
+    signal: Sender<Signal>,
+    worker: Option<JoinHandle<()>>,
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|d| i64::try_from(d.as_millis()).ok())
+        .unwrap_or(0)
+}
+
+/// A panic in one step must not take the whole application down with it.
+fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
+    state
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+impl State {
+    fn load(config: &Config, secrets: &dyn SecretStore) -> Self {
+        let mut state = Self {
+            profile: None,
+            key: None,
+            lock: None,
+            problem: None,
+            store: None,
+            logs: [SourceName::ClaudeHistory, SourceName::CodexHistory]
+                .map(|name| (name, LogImporter::new(name)))
+                .into(),
+            gateways: BTreeMap::new(),
+            meter: None,
+            sensors: None,
+            quota: None,
+            last_success: BTreeMap::new(),
+            failing: BTreeSet::new(),
+            unsaved_gaps: false,
+        };
+        state.problem = state.open(&config.data_dir, secrets).err();
+        state
+    }
+
+    fn open(&mut self, directory: &Path, secrets: &dyn SecretStore) -> Result<(), ServiceError> {
+        let Some(profile) = Profile::load(directory)? else {
+            return Ok(());
+        };
+        self.lock = Some(lock_directory(directory)?);
+        self.store = Some(Store::open(&database(directory))?);
+        // From here on the history is readable, even without the key.
+        let key = profile.read_key(secrets);
+        self.profile = Some(profile);
+        self.key = Some(key?);
+        Ok(())
+    }
+
+    /// Try the credential store again, for example after the user unlocked it.
+    fn retry_key(&mut self, secrets: &dyn SecretStore) {
+        if self.problem == Some(ServiceError::SecretStore)
+            && let Some(profile) = &self.profile
+            && let Ok(key) = profile.read_key(secrets)
+        {
+            self.key = Some(key);
+            self.problem = None;
+        }
+    }
+
+    fn enabled(&self, name: SourceName) -> bool {
+        self.profile
+            .as_ref()
+            .and_then(|p| p.sources.get(&name))
+            .is_some_and(|s| s.enabled)
+    }
+
+    /// Stored history needs no key. No data and unreadable data must stay apart.
+    fn readable(&self) -> Result<(), ServiceError> {
+        match self.problem {
+            Some(problem) if self.store.is_none() => Err(problem),
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether data of this source may be recorded right now.
+    fn collecting(&self, name: SourceName) -> bool {
+        self.enabled(name) && !self.paused() && self.key.is_some()
+    }
+
+    fn paused(&self) -> bool {
+        self.profile.as_ref().is_some_and(|p| p.paused)
+    }
+
+    /// Create the private folder, key, profile and database on the first use.
+    fn prepare(
+        &mut self,
+        directory: &Path,
+        secrets: &dyn SecretStore,
+    ) -> Result<(&mut Profile, &mut Store), ServiceError> {
+        if let Some(problem) = self.problem {
+            return Err(problem);
+        }
+        if self.profile.is_none() {
+            let profile = Profile::create();
+            // First, so that nothing is written where no key can be kept.
+            let key = profile.create_key(secrets)?;
+            private_directory(directory).map_err(|_| ServiceError::Storage)?;
+            let lock = lock_directory(directory)?;
+            profile.save(directory)?;
+            self.key = Some(key);
+            self.lock = Some(lock);
+            self.profile = Some(profile);
+        }
+        if self.store.is_none() {
+            self.store = Some(Store::open(&database(directory))?);
+        }
+        match (&mut self.profile, &mut self.store) {
+            (Some(profile), Some(store)) => Ok((profile, store)),
+            _ => Err(ServiceError::Storage),
+        }
+    }
+
+    /// Record the result of one collection attempt.
+    fn outcome(&mut self, name: SourceName, succeeded: bool) {
+        if succeeded {
+            self.failing.remove(&name);
+            self.last_success.insert(name, now_ms());
+        } else {
+            self.failing.insert(name);
+        }
+    }
+
+    /// Store what the gateways observed. While paused, or after consent ends,
+    /// requests still pass through and their observations are discarded.
+    fn drain(&mut self) {
+        let names: Vec<_> = self.gateways.keys().copied().collect();
+        for name in names {
+            let keep = self.collecting(name);
+            let source = self.profile.as_ref().and_then(|p| p.registration(name));
+            let (Some(running), Some(store), Some(source), Some(key)) = (
+                self.gateways.get_mut(&name),
+                self.store.as_mut(),
+                source,
+                self.key,
+            ) else {
+                continue;
+            };
+            while running.unsaved.len() < GATEWAY_QUEUE {
+                let Ok(request) = running.observed.try_recv() else {
+                    break;
+                };
+                running.unsaved.push(request);
+            }
+            if !keep {
+                running.unsaved.clear();
+            }
+            if running.unsaved.is_empty() {
+                continue;
+            }
+            let stored = store_requests(store, &source, &key, now_ms(), &running.unsaved);
+            if stored.is_ok() {
+                running.unsaved.clear();
+            }
+            self.outcome(name, stored.is_ok());
+        }
+    }
+
+    fn import(&mut self) -> bool {
+        let now = now_ms();
+        for name in [SourceName::CodexHistory, SourceName::ClaudeHistory] {
+            if !self.collecting(name) {
+                continue;
+            }
+            let (Some(profile), Some(store), Some(importer), Some(key)) = (
+                self.profile.as_mut(),
+                self.store.as_mut(),
+                self.logs.get_mut(&name),
+                self.key,
+            ) else {
+                continue;
+            };
+            let Some(source) = profile.registration(name) else {
+                continue;
+            };
+            match importer.step(store, &source, &key, now) {
+                Ok(Step::Idle) => {}
+                Ok(Step::Imported(found)) => {
+                    if let Some(settings) = profile.sources.get_mut(&name) {
+                        let gaps = &mut settings.gaps;
+                        let old = gaps.clone();
+                        gaps.rejected += found.rejected;
+                        gaps.oversized += found.oversized;
+                        gaps.files_without_usage += found.files_without_usage;
+                        self.unsaved_gaps |= *gaps != old;
+                    }
+                    self.outcome(name, true);
+                    return true;
+                }
+                Err(_) => {
+                    self.outcome(name, false);
+                    return false;
+                }
+            }
+        }
+        false
+    }
+
+    fn save_gaps(&mut self, directory: &Path) {
+        if self.unsaved_gaps
+            && let Some(profile) = &self.profile
+            && profile.save(directory).is_ok()
+        {
+            self.unsaved_gaps = false;
+        }
+    }
+
+    fn scan(&mut self, config: &Config) {
+        for (name, home) in [
+            (SourceName::ClaudeHistory, &config.claude_home),
+            (SourceName::CodexHistory, &config.codex_home),
+        ] {
+            if !self.collecting(name) {
+                continue;
+            }
+            if let Some(importer) = self.logs.get_mut(&name) {
+                match home {
+                    Some(home) => importer.scan(home),
+                    None => importer.folder_missing = true,
+                }
+                if importer.remaining() == 0 && !importer.folder_missing {
+                    self.outcome(name, true);
+                }
+            }
+        }
+        if self.collecting(SourceName::ClaudeQuota)
+            && let Some(id) = self.quota_source()
+        {
+            let reading = collector::read(&quota_directory(&config.data_dir, id), id)
+                .ok()
+                .and_then(|reading| serde_json::to_value(reading).ok());
+            self.outcome(SourceName::ClaudeQuota, reading.is_some());
+            if reading.is_some() {
+                self.quota = reading;
+            }
+        }
+    }
+
+    fn quota_source(&self) -> Option<Uuid> {
+        let settings = self
+            .profile
+            .as_ref()?
+            .sources
+            .get(&SourceName::ClaudeQuota)?;
+        Some(settings.id)
+    }
+
+    fn measure(&mut self, readings: &[Reading]) {
+        let name = SourceName::Telemetry;
+        // The user may have paused or turned it off while the sensors were read.
+        if !self.collecting(name) {
+            return;
+        }
+        self.sensors = Some(
+            readings
+                .iter()
+                .map(|r| SensorView {
+                    component: r.component.key(),
+                    power_milliwatts: r.sample.power_mw,
+                    readable: r.sample.power_mw.is_some() || r.sample.counter_uwh.is_some(),
+                })
+                .collect(),
+        );
+        let (Some(profile), Some(key)) = (&self.profile, self.key) else {
+            return;
+        };
+        if self.meter.is_none() {
+            self.meter = profile
+                .registration(name)
+                .and_then(|source| Meter::new(key, source, MAX_SAMPLE_GAP).ok());
+        }
+        let stored = match (&mut self.meter, &mut self.store) {
+            (Some(meter), Some(store)) => meter.record(store, readings).is_ok(),
+            _ => false,
+        };
+        self.outcome(name, stored);
+    }
+
+    fn flush_meter(&mut self) {
+        if let (Some(meter), Some(store)) = (&mut self.meter, &mut self.store) {
+            // After consent ends the store refuses the write, as it should.
+            let _ = meter.flush(store);
+        }
+    }
+}
+
+fn quota_directory(data_dir: &Path, id: Uuid) -> PathBuf {
+    data_dir.join(format!("claude-quota-{id}"))
+}
+
+/// Derived, so that the installation has only one secret to keep.
+fn gateway_token(key: &[u8; 32], source: Uuid) -> String {
+    hex(&scoped_identity(key, source, &[b"gateway-token-v1"]))
+}
+
+struct Worker {
+    config: Config,
+    state: Arc<Mutex<State>>,
+    signal: Receiver<Signal>,
+    runtime: Option<tokio::runtime::Runtime>,
+    telemetry: Option<Telemetry>,
+}
+
+impl Worker {
+    fn run(mut self) {
+        let mut scan_at = Instant::now();
+        let mut sample_at = Instant::now();
+        let mut busy = false;
+        loop {
+            let wait = if busy { Duration::ZERO } else { DRAIN_EVERY };
+            let mut apply = false;
+            match self.signal.recv_timeout(wait) {
+                Ok(Signal::Stop) | Err(RecvTimeoutError::Disconnected) => break,
+                Ok(Signal::Refresh) => {
+                    apply = true;
+                    scan_at = Instant::now();
+                    sample_at = Instant::now();
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+            let now = Instant::now();
+            if apply || now >= scan_at {
+                self.apply_gateways();
+            }
+            lock(&self.state).drain();
+            if now >= sample_at {
+                sample_at = now + SAMPLE_EVERY;
+                self.sample();
+            }
+            if now >= scan_at {
+                scan_at = now + SCAN_EVERY;
+                lock(&self.state).scan(&self.config);
+            }
+            // One batch at a time, so commands and other sources stay prompt.
+            busy = lock(&self.state).import();
+            if !busy {
+                lock(&self.state).save_gaps(&self.config.data_dir);
+            }
+        }
+        self.shut_down();
+    }
+
+    /// Start and stop gateways to match the settings. This runs only here,
+    /// because it waits on the asynchronous runtime.
+    fn apply_gateways(&mut self) {
+        for name in [SourceName::Ollama, SourceName::LmStudio] {
+            let (wanted, running, token, settings) = {
+                let state = lock(&self.state);
+                let settings = state
+                    .profile
+                    .as_ref()
+                    .and_then(|p| p.sources.get(&name))
+                    .and_then(|s| s.gateway.clone());
+                let source = state.profile.as_ref().and_then(|p| p.registration(name));
+                let token = state
+                    .key
+                    .zip(source)
+                    .map(|(key, source)| gateway_token(&key, source.id));
+                (
+                    state.enabled(name) && token.is_some(),
+                    state.gateways.contains_key(&name),
+                    token,
+                    settings,
+                )
+            };
+            if wanted && !running {
+                let started = settings
+                    .zip(token)
+                    .and_then(|(settings, token)| self.start_gateway(name, &settings, &token));
+                let mut state = lock(&self.state);
+                let port = started.as_ref().map(|r| r.gateway.address().port());
+                if let Some(started) = started {
+                    state.gateways.insert(name, started);
+                }
+                // Keep the chosen port, because clients are configured with it.
+                if let (Some(port), Some(profile)) = (port, state.profile.as_mut())
+                    && let Some(gateway) = profile
+                        .sources
+                        .get_mut(&name)
+                        .and_then(|s| s.gateway.as_mut())
+                    && gateway.port != port
+                {
+                    gateway.port = port;
+                    let _ = profile.save(&self.config.data_dir);
+                }
+                if port.is_some() {
+                    state.failing.remove(&name);
+                } else {
+                    state.failing.insert(name);
+                }
+            } else if !wanted && running {
+                self.stop_gateway(name);
+            }
+        }
+    }
+
+    fn start_gateway(
+        &mut self,
+        name: SourceName,
+        settings: &GatewaySettings,
+        token: &str,
+    ) -> Option<RunningGateway> {
+        if self.runtime.is_none() {
+            self.runtime = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .thread_name("tokenmeter-gateway")
+                .enable_all()
+                .build()
+                .ok();
+        }
+        let upstream = SocketAddr::from((Ipv4Addr::LOCALHOST, self.config.runtime_port(name)?));
+        let (sender, observed) = queue::channel(GATEWAY_QUEUE);
+        let config = GatewayConfig {
+            provider: name.provider(),
+            port: settings.port,
+            upstream,
+            token: AccessToken::from_stored(token).ok()?,
+        };
+        let gateway = self
+            .runtime
+            .as_ref()?
+            .block_on(Gateway::start(config, sender))
+            .ok()?;
+        Some(RunningGateway {
+            gateway,
+            observed,
+            unsaved: Vec::new(),
+        })
+    }
+
+    fn stop_gateway(&mut self, name: SourceName) {
+        let Some(mut running) = lock(&self.state).gateways.remove(&name) else {
+            return;
+        };
+        // Ending the open requests adds their last observations to the queue.
+        if let Some(runtime) = &self.runtime {
+            runtime.block_on(running.gateway.stop());
+        }
+        while let Ok(request) = running.observed.try_recv() {
+            running.unsaved.push(request);
+        }
+        let mut state = lock(&self.state);
+        if !state.collecting(name) {
+            return;
+        }
+        let source = state.profile.as_ref().and_then(|p| p.registration(name));
+        let key = state.key;
+        if let (Some(source), Some(key), Some(store)) = (source, key, state.store.as_mut()) {
+            let _ = store_requests(store, &source, &key, now_ms(), &running.unsaved);
+        }
+    }
+
+    fn sample(&mut self) {
+        let identity = {
+            let state = lock(&self.state);
+            state
+                .key
+                .filter(|_| state.collecting(SourceName::Telemetry))
+                .zip(state.profile.as_ref().map(|p| p.host))
+        };
+        let Some((key, host)) = identity else {
+            self.telemetry = None;
+            return;
+        };
+        // Reading can take a moment, so the state stays unlocked meanwhile.
+        let telemetry = self
+            .telemetry
+            .get_or_insert_with(|| Telemetry::new(key, host));
+        let readings = telemetry.read();
+        lock(&self.state).measure(&readings);
+    }
+
+    fn shut_down(mut self) {
+        for name in [SourceName::Ollama, SourceName::LmStudio] {
+            self.stop_gateway(name);
+        }
+        let mut state = lock(&self.state);
+        state.flush_meter();
+        state.save_gaps(&self.config.data_dir);
+    }
+}
+
+impl Service {
+    /// Continue with the user's stored choices. Before the first opt-in this
+    /// reads nothing but the absence of a profile, and writes nothing. The
+    /// credential store can ask the user to unlock it, so do not call this on the
+    /// thread that draws the window.
+    pub fn start(config: Config, secrets: Arc<dyn SecretStore>) -> Self {
+        let state = Arc::new(Mutex::new(State::load(&config, secrets.as_ref())));
+        let (signal, receiver) = channel();
+        let worker = Worker {
+            config: config.clone(),
+            state: state.clone(),
+            signal: receiver,
+            runtime: None,
+            telemetry: None,
+        };
+        let worker = std::thread::Builder::new()
+            .name("tokenmeter-collector".into())
+            .spawn(move || worker.run())
+            .ok();
+        Self {
+            config,
+            secrets,
+            state,
+            signal,
+            worker,
+        }
+    }
+
+    fn wake(&self, signal: Signal) {
+        let _ = self.signal.send(signal);
+    }
+
+    /// Turn a source on, which is the user's consent, or off.
+    pub fn set_enabled(&self, name: SourceName, enabled: bool) -> Result<(), ServiceError> {
+        let mut state = lock(&self.state);
+        if state.enabled(name) == enabled {
+            return Ok(());
+        }
+        if enabled {
+            self.turn_on(&mut state, name)?;
+        } else {
+            self.turn_off(&mut state, name)?;
+        }
+        state.failing.remove(&name);
+        drop(state);
+        self.wake(Signal::Refresh);
+        Ok(())
+    }
+
+    fn turn_on(&self, state: &mut State, name: SourceName) -> Result<(), ServiceError> {
+        let directory = &self.config.data_dir;
+        let (profile, store) = state.prepare(directory, self.secrets.as_ref())?;
+        let now = now_ms();
+        let previous = profile.sources.get(&name).cloned();
+        // A stopped quota mailbox cannot be reopened, so it gets a new identity.
+        let previous = previous.filter(|_| name.in_main_store());
+        let settings = match &previous {
+            Some(old) => SourceSettings {
+                enabled: true,
+                consented_at_ms: now.max(old.consented_at_ms),
+                ..old.clone()
+            },
+            None => SourceSettings {
+                id: Uuid::new_v4(),
+                scope: Uuid::new_v4(),
+                enabled: true,
+                consented_at_ms: now,
+                gaps: Default::default(),
+                // Any free port at first. It is then kept for good.
+                gateway: self
+                    .config
+                    .runtime_port(name)
+                    .map(|_| GatewaySettings { port: 0 }),
+            },
+        };
+        let mut changed = profile.clone();
+        changed.sources.insert(name, settings.clone());
+        if !name.in_main_store() {
+            let id = settings.id;
+            collector::initialize(&quota_directory(directory, id), id)
+                .map_err(|_| ServiceError::Storage)?;
+        } else if previous.is_some() {
+            store.set_source_consent(
+                settings.id,
+                settings.scope,
+                Some(settings.consented_at_ms),
+            )?;
+        } else {
+            let registration = changed.registration(name).ok_or(ServiceError::Storage)?;
+            store.register_source(&registration)?;
+        }
+        changed.save(directory)?;
+        *profile = changed;
+        Ok(())
+    }
+
+    fn turn_off(&self, state: &mut State, name: SourceName) -> Result<(), ServiceError> {
+        let directory = &self.config.data_dir;
+        if name == SourceName::Telemetry {
+            state.flush_meter();
+            state.meter = None;
+            state.sensors = None;
+        }
+        // Keep what was observed while the source was still on.
+        state.drain();
+        // This must work without the key: consent can always be withdrawn.
+        let (Some(profile), Some(store)) = (&mut state.profile, &mut state.store) else {
+            return Err(state.problem.unwrap_or(ServiceError::Storage));
+        };
+        let mut changed = profile.clone();
+        let settings = changed
+            .sources
+            .get_mut(&name)
+            .ok_or(ServiceError::InvalidInput)?;
+        settings.enabled = false;
+        // Withdraw consent in the database first. It is the check that counts.
+        if name.in_main_store() {
+            store.set_source_consent(settings.id, settings.scope, None)?;
+        } else {
+            let id = settings.id;
+            collector::revoke(&quota_directory(directory, id), id)
+                .map_err(|_| ServiceError::Storage)?;
+        }
+        changed.save(directory)?;
+        *profile = changed;
+        if name == SourceName::ClaudeQuota {
+            state.quota = None;
+        }
+        Ok(())
+    }
+
+    /// Stop recording everywhere. Gateways keep forwarding, so that the tools
+    /// using them go on working.
+    pub fn set_paused(&self, paused: bool) -> Result<(), ServiceError> {
+        let mut state = lock(&self.state);
+        if state.paused() == paused {
+            return Ok(());
+        }
+        if paused {
+            state.drain();
+            state.flush_meter();
+        } else {
+            // Drop what passed through during the pause.
+            state.drain();
+        }
+        let profile = state.profile.as_mut().ok_or(ServiceError::InvalidInput)?;
+        let mut changed = profile.clone();
+        changed.paused = paused;
+        changed.save(&self.config.data_dir)?;
+        *profile = changed;
+        drop(state);
+        self.wake(Signal::Refresh);
+        Ok(())
+    }
+
+    /// Look for new data now, and try a failed credential store again.
+    pub fn refresh(&self) {
+        lock(&self.state).retry_key(self.secrets.as_ref());
+        self.wake(Signal::Refresh);
+    }
+
+    /// The access token of a gateway that is on, for the user's own client.
+    pub fn gateway_token(&self, name: SourceName) -> Result<String, ServiceError> {
+        let state = lock(&self.state);
+        let source = state.profile.as_ref().and_then(|p| p.registration(name));
+        match (source, state.key) {
+            (Some(source), Some(key))
+                if state.enabled(name) && self.config.runtime_port(name).is_some() =>
+            {
+                Ok(gateway_token(&key, source.id))
+            }
+            _ => Err(state.problem.unwrap_or(ServiceError::InvalidInput)),
+        }
+    }
+
+    pub fn overview(&self) -> Overview {
+        let state = lock(&self.state);
+        Overview {
+            problem: state.problem,
+            paused: state.paused(),
+            sources: SourceName::ALL
+                .map(|name| self.source_view(&state, name))
+                .into(),
+        }
+    }
+
+    fn source_view(&self, state: &State, name: SourceName) -> SourceView {
+        let settings = state.profile.as_ref().and_then(|p| p.sources.get(&name));
+        let enabled = state.enabled(name);
+        let importer = state.logs.get(&name).filter(|_| enabled);
+        let running = state.gateways.get(&name);
+        let sensors = state.sensors.as_deref().filter(|_| enabled);
+        let gateway = settings
+            .filter(|s| s.enabled)
+            .and_then(|s| s.gateway.as_ref())
+            .zip(self.config.runtime_port(name))
+            .map(|(gateway, runtime)| {
+                let status = running.map(|r| r.gateway.status()).unwrap_or_default();
+                GatewayView {
+                    running: running.is_some(),
+                    address: format!("http://{}:{}", Ipv4Addr::LOCALHOST, gateway.port),
+                    runtime: format!("http://{}:{runtime}", Ipv4Addr::LOCALHOST),
+                    refused: status.refused,
+                    unread: status.unread,
+                    unreachable: status.unreachable,
+                    lost: status.lost,
+                }
+            });
+        let source_state = if !enabled {
+            SourceState::Off
+        } else if state.problem.is_some() {
+            SourceState::Error
+        } else if state.paused() {
+            SourceState::Paused
+        } else if state.failing.contains(&name) {
+            SourceState::Error
+        } else if importer.is_some_and(|i| i.folder_missing) {
+            SourceState::FolderMissing
+        } else if importer.is_some_and(|i| i.remaining() > 0) {
+            SourceState::Importing
+        } else if sensors.is_some_and(|s| s.iter().all(|sensor| !sensor.readable)) {
+            SourceState::Unsupported
+        } else {
+            SourceState::Active
+        };
+        let gaps = settings.map(|s| s.gaps.clone()).unwrap_or_default();
+        SourceView {
+            name,
+            state: source_state,
+            last_success_ms: state.last_success.get(&name).copied(),
+            files_remaining: importer.map_or(0, LogImporter::remaining),
+            files_failed: importer.map_or(0, |i| i.failed_files),
+            files_compressed: importer.map_or(0, |i| i.compressed),
+            files_without_usage: gaps.files_without_usage,
+            lines_rejected: gaps.rejected,
+            lines_oversized: gaps.oversized,
+            gateway,
+            quota: settings
+                .filter(|s| s.enabled && name == SourceName::ClaudeQuota)
+                .map(|s| QuotaSetup {
+                    command: self.quota_command(s.id),
+                    reading: state.quota.clone(),
+                }),
+            sensors: sensors.unwrap_or_default().to_vec(),
+        }
+    }
+
+    /// The command for Bash, Zsh and Git Bash, as documented for the helper.
+    fn quota_command(&self, id: Uuid) -> Option<String> {
+        let quote = |path: &Path| {
+            let path = path.to_str()?;
+            let path = if cfg!(windows) {
+                path.replace('\\', "/")
+            } else {
+                path.to_owned()
+            };
+            (!path.contains(['\'', '\n'])).then(|| format!("'{path}'"))
+        };
+        let helper = quote(self.config.quota_helper.as_deref()?)?;
+        let directory = quote(&quota_directory(&self.config.data_dir, id))?;
+        Some(format!("{helper} capture {directory} '{id}'"))
+    }
+
+    /// Usage of every source, including sources that are now off.
+    pub fn usage(&self, boundaries: &[i64]) -> Result<UsageView, ServiceError> {
+        if boundaries.len() < 2 || !boundaries.is_sorted_by(|a, b| a < b) {
+            return Err(ServiceError::InvalidInput);
+        }
+        let state = lock(&self.state);
+        state.readable()?;
+        let mut rows = Vec::new();
+        if let (Some(profile), Some(store)) = (&state.profile, &state.store) {
+            for name in SourceName::USAGE {
+                let Some(settings) = profile.sources.get(&name) else {
+                    continue;
+                };
+                let groups = store
+                    .usage_breakdown(settings.scope, profile.host, boundaries)
+                    .map_err(|error| match error {
+                        StoreError::Invalid => ServiceError::InvalidInput,
+                        other => other.into(),
+                    })?;
+                rows.extend(
+                    groups.into_iter().map(|group| {
+                        UsageRow::new(name, group.model, group.bucket, &group.summary)
+                    }),
+                );
+            }
+        }
+        Ok(UsageView {
+            boundaries: boundaries.to_vec(),
+            rows,
+        })
+    }
+
+    pub fn energy(&self, boundaries: &[i64]) -> Result<Vec<EnergyView>, ServiceError> {
+        let state = lock(&self.state);
+        state.readable()?;
+        let (Some(profile), Some(store)) = (&state.profile, &state.store) else {
+            return Ok(Vec::new());
+        };
+        let groups =
+            store
+                .energy_breakdown(profile.host, boundaries)
+                .map_err(|error| match error {
+                    StoreError::Invalid => ServiceError::InvalidInput,
+                    other => other.into(),
+                })?;
+        let (mut sensors, mut overlaps) = (HashMap::new(), HashMap::new());
+        let mut index = |map: usize, id: Uuid| {
+            let map = if map == 0 {
+                &mut sensors
+            } else {
+                &mut overlaps
+            };
+            let next = map.len();
+            *map.entry(id).or_insert(next)
+        };
+        Ok(groups
+            .into_iter()
+            .map(|group| EnergyView {
+                sensor: index(0, group.sensor),
+                group: index(1, group.coverage_group),
+                kind: group.kind,
+                bucket: group.bucket,
+                microwatt_hours: group.uwh.to_string(),
+                covered_seconds: group.covered_ns / 1_000_000_000,
+                costs: group
+                    .costs
+                    .iter()
+                    .map(|(currency, micros)| CostView {
+                        currency: currency.code().to_owned(),
+                        micros: micros.to_string(),
+                    })
+                    .collect(),
+                unpriced_microwatt_hours: group.unpriced_uwh.to_string(),
+            })
+            .collect())
+    }
+
+    /// The rate now in force for each series that has one.
+    pub fn rates(&self) -> Result<Vec<RateView>, ServiceError> {
+        let state = lock(&self.state);
+        state.readable()?;
+        let Some(store) = &state.store else {
+            return Ok(Vec::new());
+        };
+        let mut rates = Vec::new();
+        for (series, name) in [
+            (RateSeries::LocalBill, RateSeriesName::Local),
+            (RateSeries::CloudAssumption, RateSeriesName::Cloud),
+        ] {
+            if let Some(rate) = store.rate_at(series, now_ms())? {
+                rates.push(RateView {
+                    series: name,
+                    currency: rate.currency.code().to_owned(),
+                    micros_per_kwh: rate.micros_per_kwh.to_string(),
+                    from_ms: rate.from_ms,
+                    taxes: match rate.taxes {
+                        TaxTreatment::Included => TaxName::Included,
+                        TaxTreatment::Excluded => TaxName::Excluded,
+                        TaxTreatment::Unknown => TaxName::Unknown,
+                    },
+                });
+            }
+        }
+        Ok(rates)
+    }
+
+    /// Add a rate to one series. Earlier rates keep pricing earlier energy, and
+    /// the other series is never touched.
+    pub fn set_rate(&self, input: &RateInput) -> Result<(), ServiceError> {
+        let micros_per_kwh =
+            parse_micros(&input.price_per_kwh).ok_or(ServiceError::InvalidInput)?;
+        let now = now_ms();
+        let from_ms = input.from_ms.unwrap_or(now);
+        if from_ms > now || from_ms < 0 {
+            return Err(ServiceError::RateOrder);
+        }
+        let (series, source) = match input.series {
+            RateSeriesName::Local => (RateSeries::LocalBill, RateSource::Bill),
+            RateSeriesName::Cloud => (RateSeries::CloudAssumption, RateSource::Assumption),
+        };
+        let rate = ElectricityRate {
+            id: Uuid::new_v4(),
+            series,
+            from_ms,
+            currency: input
+                .currency
+                .parse()
+                .map_err(|_| ServiceError::InvalidInput)?,
+            micros_per_kwh,
+            source,
+            taxes: match input.taxes {
+                TaxName::Included => TaxTreatment::Included,
+                TaxName::Excluded => TaxTreatment::Excluded,
+                TaxName::Unknown => TaxTreatment::Unknown,
+            },
+        };
+        let mut state = lock(&self.state);
+        // End open rows, so that none spans the old and the new price.
+        state.flush_meter();
+        let (_, store) = state.prepare(&self.config.data_dir, self.secrets.as_ref())?;
+        if store
+            .rate_at(series, i64::MAX)?
+            .is_some_and(|current| current.from_ms >= from_ms)
+        {
+            return Err(ServiceError::RateOrder);
+        }
+        store.append_rate(&rate, now)?;
+        Ok(())
+    }
+
+    /// Save aggregated usage as a new file and return its name.
+    pub fn export(&self, format: ExportFormat, boundaries: &[i64]) -> Result<String, ServiceError> {
+        let directory = self
+            .config
+            .export_dir
+            .as_deref()
+            .ok_or(ServiceError::Export)?;
+        let view = self.usage(boundaries)?;
+        export::write(directory, format, &view, now_ms())
+    }
+
+    /// Permanently delete one source's recorded history. Logs that were already
+    /// read are not read again, and the tool's own files are never touched.
+    pub fn delete_history(&self, name: SourceName) -> Result<usize, ServiceError> {
+        let mut state = lock(&self.state);
+        if name == SourceName::Telemetry {
+            state.flush_meter();
+        }
+        state.drain();
+        state.readable()?;
+        let (Some(profile), Some(store)) = (state.profile.clone(), state.store.as_mut()) else {
+            return Ok(0);
+        };
+        if name == SourceName::Telemetry {
+            return Ok(store.delete_energy_history(profile.host)?);
+        }
+        if !SourceName::USAGE.contains(&name) {
+            return Err(ServiceError::InvalidInput);
+        }
+        let Some(settings) = profile.sources.get(&name) else {
+            return Ok(0);
+        };
+        Ok(store.delete_usage_history(UsageQuery {
+            scope: settings.scope,
+            host: profile.host,
+            model: ModelSelection::Any,
+            time: TimeSelection::All,
+        })?)
+    }
+}
+
+impl Drop for Service {
+    fn drop(&mut self) {
+        self.wake(Signal::Stop);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+/// Exact decimal price to millionths.
+fn parse_micros(price: &str) -> Option<i64> {
+    let (whole, fraction) = price.split_once('.').unwrap_or((price, "0"));
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !digits(whole) || !digits(fraction) || whole.len() > 6 || fraction.len() > 6 {
+        return None;
+    }
+    let whole: i64 = whole.parse().ok()?;
+    let fraction: i64 = format!("{fraction:0<6}").parse().ok()?;
+    Some(whole * 1_000_000 + fraction)
+}

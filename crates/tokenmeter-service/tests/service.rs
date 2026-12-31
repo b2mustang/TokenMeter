@@ -1,0 +1,641 @@
+//! The whole service against synthetic logs, a synthetic runtime and an
+//! in-memory credential store. No real tool folder, account or key is used.
+use std::collections::HashMap;
+use std::fs;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use tokenmeter_core::storage::{
+    Coverage, Provider, ScopeKind, SourceKind, SourceRegistration, Store,
+};
+use tokenmeter_service::*;
+use uuid::Uuid;
+
+const ALL_TIME: [i64; 2] = [0, i64::MAX];
+/// Stands in for everything that must never be stored.
+const CANARY: &str = "PRIVATE-CANARY";
+
+#[derive(Default)]
+struct FakeSecrets {
+    entries: Mutex<HashMap<String, String>>,
+    unavailable: AtomicBool,
+}
+
+impl FakeSecrets {
+    fn check(&self) -> Result<(), SecretUnavailable> {
+        match self.unavailable.load(Ordering::SeqCst) {
+            true => Err(SecretUnavailable),
+            false => Ok(()),
+        }
+    }
+}
+
+impl SecretStore for FakeSecrets {
+    fn read(&self, name: &str) -> Result<Option<String>, SecretUnavailable> {
+        self.check()?;
+        Ok(self.entries.lock().unwrap().get(name).cloned())
+    }
+    fn write(&self, name: &str, value: &str) -> Result<(), SecretUnavailable> {
+        self.check()?;
+        let mut entries = self.entries.lock().unwrap();
+        entries.insert(name.into(), value.into());
+        Ok(())
+    }
+}
+
+struct Rig {
+    root: PathBuf,
+    config: Config,
+    secrets: Arc<FakeSecrets>,
+}
+
+impl Rig {
+    fn new() -> Self {
+        let root = std::env::temp_dir().join(format!("tm-service-{}", Uuid::new_v4()));
+        for folder in ["claude/projects/p", "codex/sessions/2026/01", "exports"] {
+            fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        Self {
+            config: Config {
+                data_dir: root.join("data"),
+                claude_home: Some(root.join("claude")),
+                codex_home: Some(root.join("codex")),
+                // Closed ports: a test never reaches a real runtime.
+                ollama_port: 1,
+                lm_studio_port: 1,
+                quota_helper: Some(root.join("tokenmeter-claude")),
+                export_dir: Some(root.join("exports")),
+            },
+            root,
+            secrets: Arc::default(),
+        }
+    }
+
+    fn start(&self) -> Service {
+        Service::start(self.config.clone(), self.secrets.clone())
+    }
+
+    fn claude(&self) -> PathBuf {
+        self.root.join("claude/projects/p/one.jsonl")
+    }
+
+    fn codex(&self) -> PathBuf {
+        self.root.join("codex/sessions/2026/01/rollout-one.jsonl")
+    }
+
+    /// Every byte TokenMeter wrote, including the write-ahead log.
+    fn written(&self) -> String {
+        fn collect(directory: &Path, out: &mut String) {
+            for entry in fs::read_dir(directory).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    collect(&path, out);
+                } else if let Ok(bytes) = fs::read(&path) {
+                    out.push_str(&String::from_utf8_lossy(&bytes));
+                }
+            }
+        }
+        let mut out = String::new();
+        collect(&self.config.data_dir, &mut out);
+        collect(&self.root.join("exports"), &mut out);
+        out
+    }
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !ready() {
+        assert!(Instant::now() < deadline, "timed out: {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn append(path: &Path, values: &[Value]) {
+    let mut options = fs::OpenOptions::new();
+    let mut file = options.create(true).append(true).open(path).unwrap();
+    for value in values {
+        writeln!(file, "{value}").unwrap();
+    }
+}
+
+fn claude_line(id: &str, output: i64) -> Value {
+    json!({"type":"assistant","version":"9.8.7","timestamp":"2026-01-02T00:00:04Z","cwd":CANARY,
+        "message":{"id":id,"role":"assistant","stop_reason":"end_turn","model":"synthetic-claude",
+        "content":[{"type":"text","text":CANARY}],
+        "usage":{"input_tokens":100,"cache_read_input_tokens":60,"cache_creation_input_tokens":40,
+        "cache_creation":{"ephemeral_5m_input_tokens":30,"ephemeral_1h_input_tokens":10},
+        "output_tokens":output}}})
+}
+
+fn codex_line(id: &str) -> Value {
+    let usage = json!({"input_tokens":100,"cached_input_tokens":20,"cache_write_input_tokens":0,
+        "output_tokens":30,"reasoning_output_tokens":10,"total_tokens":130});
+    json!({"timestamp":"2026-01-02T00:00:04.000Z","ordinal":7,"type":"token_usage_record","payload":{
+        "thread_id":CANARY,"turn_id":"t","session_id":"s","root_turn_id":"r",
+        "response_id":id,"model":"synthetic-codex","usage":usage,
+        "turn_token_usage":usage,"thread_token_usage":usage}})
+}
+
+fn source(service: &Service, name: SourceName) -> SourceView {
+    let mut sources = service.overview().sources.into_iter();
+    sources.find(|s| s.name == name).unwrap()
+}
+
+fn requests(service: &Service, name: SourceName) -> usize {
+    let usage = service.usage(&ALL_TIME).unwrap();
+    let rows = usage.rows.iter().filter(|r| r.source == name);
+    rows.map(|r| r.requests).sum()
+}
+
+#[test]
+fn nothing_is_written_before_the_first_opt_in() {
+    let rig = Rig::new();
+    append(&rig.claude(), &[claude_line("msg_a", 5)]);
+    let service = rig.start();
+    service.refresh();
+    let overview = service.overview();
+    assert_eq!(overview.problem, None);
+    assert_eq!(overview.sources.len(), 6);
+    assert!(overview.sources.iter().all(|s| s.state == SourceState::Off));
+    assert!(service.usage(&ALL_TIME).unwrap().rows.is_empty());
+    assert!(service.energy(&ALL_TIME).unwrap().is_empty());
+    assert!(service.rates().unwrap().is_empty());
+    assert_eq!(service.delete_history(SourceName::ClaudeHistory), Ok(0));
+    drop(service);
+    assert!(!rig.config.data_dir.exists());
+    assert!(rig.secrets.entries.lock().unwrap().is_empty());
+}
+
+#[test]
+fn logs_are_imported_once_across_appends_restarts_moves_and_replacement() {
+    let rig = Rig::new();
+    let (claude, codex) = (SourceName::ClaudeHistory, SourceName::CodexHistory);
+    append(&rig.claude(), &[claude_line("msg_a", 5)]);
+    append(&rig.codex(), &[codex_line("resp_a"), codex_line("resp_b")]);
+    let sessions = rig.root.join("codex/sessions/2026/01");
+    fs::write(sessions.join("rollout-old.jsonl.zst"), b"synthetic").unwrap();
+
+    let service = rig.start();
+    service.set_enabled(claude, true).unwrap();
+    // Consent for one tool does not cover another.
+    wait_for("Claude import", || requests(&service, claude) == 1);
+    assert_eq!(requests(&service, codex), 0);
+    service.set_enabled(codex, true).unwrap();
+    wait_for("Codex import", || requests(&service, codex) == 2);
+    wait_for("both idle", || {
+        [claude, codex].map(|n| source(&service, n).state) == [SourceState::Active; 2]
+    });
+    assert_eq!(source(&service, codex).files_compressed, 1);
+    let usage = service.usage(&ALL_TIME).unwrap();
+    let row = usage.rows.iter().find(|r| r.source == claude).unwrap();
+    assert_eq!(row.model.as_deref(), Some("synthetic-claude"));
+    assert_eq!(row.output.known.as_deref(), Some("5"));
+    assert_eq!(row.input.known.as_deref(), Some("200"));
+
+    append(&rig.claude(), &[claude_line("msg_b", 6)]);
+    service.refresh();
+    wait_for("appended line", || requests(&service, claude) == 2);
+    drop(service);
+
+    // Codex archives the session: the same file under another folder.
+    let archive = rig.root.join("codex/archived_sessions");
+    fs::create_dir_all(&archive).unwrap();
+    fs::rename(rig.codex(), archive.join("rollout-one.jsonl")).unwrap();
+    // The Claude file is replaced by a shorter one with one new record.
+    fs::write(rig.claude(), "").unwrap();
+    append(&rig.claude(), &[claude_line("msg_c", 7)]);
+    let service = rig.start();
+    wait_for("replaced file", || requests(&service, claude) == 3);
+    wait_for("idle", || {
+        source(&service, codex).state == SourceState::Active
+    });
+    assert_eq!(requests(&service, codex), 2);
+    drop(service);
+    assert!(!rig.written().contains(CANARY));
+}
+
+#[test]
+fn a_missing_folder_and_an_unreadable_line_are_reported() {
+    let mut rig = Rig::new();
+    rig.config.claude_home = Some(rig.root.join("absent"));
+    let mut bad = codex_line("resp_a");
+    bad["payload"]["usage"]["input_tokens"] = json!(-1);
+    append(&rig.codex(), &[bad, codex_line("resp_b")]);
+    let service = rig.start();
+    service
+        .set_enabled(SourceName::ClaudeHistory, true)
+        .unwrap();
+    service.set_enabled(SourceName::CodexHistory, true).unwrap();
+    wait_for("missing folder", || {
+        source(&service, SourceName::ClaudeHistory).state == SourceState::FolderMissing
+    });
+    wait_for("import", || {
+        requests(&service, SourceName::CodexHistory) == 1
+    });
+    let rejected = |s: &Service| source(s, SourceName::CodexHistory).lines_rejected;
+    assert_eq!(rejected(&service), 1);
+    drop(service);
+    // The line is not read again, so its count must survive a restart.
+    assert_eq!(rejected(&rig.start()), 1);
+}
+
+#[test]
+fn without_a_credential_store_nothing_is_collected_or_written() {
+    let rig = Rig::new();
+    append(&rig.claude(), &[claude_line("msg_a", 5)]);
+    rig.secrets.unavailable.store(true, Ordering::SeqCst);
+    let service = rig.start();
+    for name in [SourceName::ClaudeHistory, SourceName::Ollama] {
+        assert_eq!(
+            service.set_enabled(name, true),
+            Err(ServiceError::SecretStore)
+        );
+    }
+    assert!(!rig.config.data_dir.exists());
+    // It works once the user has fixed the store, without a restart.
+    rig.secrets.unavailable.store(false, Ordering::SeqCst);
+    service
+        .set_enabled(SourceName::ClaudeHistory, true)
+        .unwrap();
+    wait_for("import", || {
+        requests(&service, SourceName::ClaudeHistory) == 1
+    });
+}
+
+#[test]
+fn a_locked_or_lost_key_stops_collection_and_keeps_history_readable() {
+    let rig = Rig::new();
+    let name = SourceName::ClaudeHistory;
+    append(&rig.claude(), &[claude_line("msg_a", 5)]);
+    let service = rig.start();
+    service.set_enabled(name, true).unwrap();
+    wait_for("import", || requests(&service, name) == 1);
+    drop(service);
+
+    rig.secrets.unavailable.store(true, Ordering::SeqCst);
+    append(&rig.claude(), &[claude_line("msg_b", 5)]);
+    let service = rig.start();
+    assert_eq!(service.overview().problem, Some(ServiceError::SecretStore));
+    assert_eq!(source(&service, name).state, SourceState::Error);
+    service.refresh();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(requests(&service, name), 1);
+    assert!(service.export(ExportFormat::Csv, &ALL_TIME).is_ok());
+    // Unlocking and refreshing is enough to continue.
+    rig.secrets.unavailable.store(false, Ordering::SeqCst);
+    service.refresh();
+    wait_for("import", || requests(&service, name) == 2);
+    drop(service);
+
+    // A lost key is reported and never silently replaced.
+    let kept = std::mem::take(&mut *rig.secrets.entries.lock().unwrap());
+    assert_eq!(kept.len(), 1);
+    let service = rig.start();
+    assert_eq!(service.overview().problem, Some(ServiceError::SecretStore));
+    let refused = service.set_enabled(SourceName::CodexHistory, true);
+    assert_eq!(refused, Err(ServiceError::SecretStore));
+    assert!(rig.secrets.entries.lock().unwrap().is_empty());
+    // Consent can still be withdrawn, and history can still be deleted.
+    service.set_enabled(name, false).unwrap();
+    assert_eq!(service.delete_history(name), Ok(2));
+}
+
+#[test]
+fn a_damaged_profile_or_a_second_copy_is_refused() {
+    let rig = Rig::new();
+    let service = rig.start();
+    service
+        .set_enabled(SourceName::ClaudeHistory, true)
+        .unwrap();
+    let second = rig.start();
+    assert_eq!(second.overview().problem, Some(ServiceError::InUse));
+    assert_eq!(second.usage(&ALL_TIME).err(), Some(ServiceError::InUse));
+    let refused = second.set_enabled(SourceName::Telemetry, true);
+    assert_eq!(refused, Err(ServiceError::InUse));
+    drop(second);
+    drop(service);
+    assert_eq!(rig.start().overview().problem, None);
+
+    let profile = rig.config.data_dir.join("profile.json");
+    let intact = fs::read(&profile).unwrap();
+    fs::write(&profile, b"{\"version\":1").unwrap();
+    let service = rig.start();
+    assert_eq!(service.overview().problem, Some(ServiceError::Profile));
+    let refused = service.set_enabled(SourceName::Telemetry, true);
+    assert_eq!(refused, Err(ServiceError::Profile));
+    drop(service);
+    assert_eq!(fs::read(&profile).unwrap(), b"{\"version\":1");
+    // A database whose profile is gone is not adopted either.
+    fs::remove_file(&profile).unwrap();
+    assert_eq!(rig.start().overview().problem, Some(ServiceError::Profile));
+    fs::write(&profile, intact).unwrap();
+    assert_eq!(rig.start().overview().problem, None);
+}
+
+/// Answers every request as Ollama does, with a prompt and reply canary.
+fn runtime() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut data = Vec::new();
+            let mut buffer = [0; 4096];
+            while !String::from_utf8_lossy(&data).contains("end-of-body") {
+                match stream.read(&mut buffer) {
+                    Ok(n) if n > 0 => data.extend_from_slice(&buffer[..n]),
+                    _ => break,
+                }
+            }
+            let body = json!({"model":"synthetic-local","created_at":"2026-01-02T00:00:04Z",
+                "response":CANARY,"done":true,"done_reason":"stop","total_duration":9,
+                "load_duration":1,"prompt_eval_count":12,"prompt_eval_duration":3,
+                "eval_count":7,"eval_duration":4})
+            .to_string();
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    port
+}
+
+fn ask(address: &str, token: &str) -> String {
+    let host = address.strip_prefix("http://").unwrap();
+    let Ok(mut stream) = TcpStream::connect(host) else {
+        return "closed".into();
+    };
+    let body = json!({"model":"synthetic-local","stream":false,"prompt":CANARY,"z":"end-of-body"})
+        .to_string();
+    write!(
+        stream,
+        "POST /api/generate HTTP/1.1\r\nhost: {host}\r\nauthorization: Bearer {token}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    let mut response = String::new();
+    let _ = stream.read_to_string(&mut response);
+    response
+}
+
+#[test]
+fn a_gateway_records_only_while_on_and_not_paused() {
+    let mut rig = Rig::new();
+    rig.config.ollama_port = runtime();
+    let name = SourceName::Ollama;
+    let service = rig.start();
+    assert!(service.gateway_token(name).is_err());
+    service.set_enabled(name, true).unwrap();
+    let running = |s: &Service| source(s, name).gateway.is_some_and(|g| g.running);
+    wait_for("gateway", || running(&service));
+    let address = source(&service, name).gateway.unwrap().address;
+    let token = service.gateway_token(name).unwrap();
+    assert_eq!(token.len(), 64);
+
+    assert!(ask(&address, &token).contains(CANARY));
+    wait_for("recorded", || requests(&service, name) == 1);
+    let usage = service.usage(&ALL_TIME).unwrap();
+    assert_eq!(usage.rows[0].output.known.as_deref(), Some("7"));
+    assert!(ask(&address, "wrong").starts_with("HTTP/1.1 401"));
+
+    // Paused: the user's tool goes on working and nothing is recorded.
+    service.set_paused(true).unwrap();
+    assert_eq!(source(&service, name).state, SourceState::Paused);
+    assert!(ask(&address, &token).contains(CANARY));
+    service.set_paused(false).unwrap();
+    assert!(ask(&address, &token).contains(CANARY));
+    wait_for("second record", || requests(&service, name) >= 2);
+    assert_eq!(requests(&service, name), 2);
+    drop(service);
+
+    // Clients keep their configured address and token after a restart.
+    let service = rig.start();
+    wait_for("gateway", || running(&service));
+    assert_eq!(source(&service, name).gateway.unwrap().address, address);
+    assert_eq!(service.gateway_token(name).unwrap(), token);
+    service.set_enabled(name, false).unwrap();
+    wait_for("closed port", || ask(&address, &token) == "closed");
+    assert!(service.gateway_token(name).is_err());
+    assert_eq!(requests(&service, name), 2);
+    drop(service);
+
+    let written = rig.written();
+    let key = rig.secrets.entries.lock().unwrap().values().next().cloned();
+    for secret in [CANARY, &token, &key.unwrap()] {
+        assert!(!written.contains(secret));
+    }
+}
+
+#[test]
+fn claude_quota_shows_its_command_and_then_the_reported_windows() {
+    let rig = Rig::new();
+    let name = SourceName::ClaudeQuota;
+    let service = rig.start();
+    service.set_enabled(name, true).unwrap();
+    let command = source(&service, name).quota.unwrap().command.unwrap();
+    let parts: Vec<_> = command.split('\'').collect();
+    assert_eq!((parts[0], parts[2]), ("", " capture "));
+    let (directory, id) = (PathBuf::from(parts[3]), Uuid::parse_str(parts[5]).unwrap());
+
+    let report = json!({"version":"2.1.150","cwd":CANARY,"rate_limits":{
+        "five_hour":{"used_percentage":12.5,"resets_at":4_000_000_000_i64},
+        "seven_day":{"used_percentage":40,"resets_at":4_000_000_000_i64}}})
+    .to_string();
+    tokenmeter_claude::collector::capture(&directory, id, report.as_bytes()).unwrap();
+    service.refresh();
+    let reading = || source(&service, name).quota.and_then(|q| q.reading);
+    wait_for("reading", || {
+        reading().is_some_and(|r| r["five_hour"]["used_scale4"] == json!(125_000))
+    });
+    // A quota percentage is never token usage.
+    assert!(service.usage(&ALL_TIME).unwrap().rows.is_empty());
+
+    service.set_enabled(name, false).unwrap();
+    assert!(tokenmeter_claude::collector::capture(&directory, id, report.as_bytes()).is_err());
+    service.set_enabled(name, true).unwrap();
+    let renewed = source(&service, name).quota.unwrap().command.unwrap();
+    assert_ne!(renewed, command);
+    drop(service);
+    assert!(!rig.written().contains(CANARY));
+}
+
+#[test]
+fn turning_a_source_off_withdraws_consent_in_the_database_too() {
+    let rig = Rig::new();
+    let name = SourceName::CodexHistory;
+    let recorded_consent = || {
+        let text = fs::read_to_string(rig.config.data_dir.join("profile.json")).unwrap();
+        let profile: Value = serde_json::from_str(&text).unwrap();
+        let settings = &profile["sources"]["codexHistory"];
+        let id = |v: &Value| Uuid::parse_str(v.as_str().unwrap()).unwrap();
+        let store = Store::open(&rig.config.data_dir.join("tokenmeter.sqlite")).unwrap();
+        store
+            .require_source(&SourceRegistration {
+                id: id(&settings["id"]),
+                scope: id(&settings["scope"]),
+                host: id(&profile["host"]),
+                provider: Provider::Codex,
+                scope_kind: ScopeKind::UnknownIsolated,
+                kind: SourceKind::Log,
+                coverage: Coverage::RequestEvents,
+                consented_at_ms: settings["consentedAtMs"].as_i64().unwrap(),
+                adapter_version: 1,
+            })
+            .is_ok()
+    };
+    let service = rig.start();
+    service.set_enabled(name, true).unwrap();
+    assert!(recorded_consent());
+    service.set_enabled(name, false).unwrap();
+    assert!(!recorded_consent());
+    service.set_enabled(name, true).unwrap();
+    assert!(recorded_consent());
+}
+
+fn rate(series: RateSeriesName, price: &str, from_ms: Option<i64>) -> RateInput {
+    RateInput {
+        series,
+        currency: "USD".into(),
+        price_per_kwh: price.into(),
+        taxes: TaxName::Unknown,
+        from_ms,
+    }
+}
+
+#[test]
+fn local_and_cloud_rates_change_independently() {
+    use RateSeriesName::{Cloud, Local};
+    let rig = Rig::new();
+    let service = rig.start();
+    for price in [
+        "",
+        "-1",
+        "1e3",
+        "0,15",
+        "0.1234567",
+        "NaN",
+        "1234567",
+        " 1",
+        ".",
+    ] {
+        let refused = service.set_rate(&rate(Local, price, None));
+        assert_eq!(refused, Err(ServiceError::InvalidInput), "{price}");
+    }
+    let mut unknown = rate(Local, "0.15", None);
+    unknown.currency = "QQQ".into();
+    assert_eq!(service.set_rate(&unknown), Err(ServiceError::InvalidInput));
+    assert!(!rig.config.data_dir.exists());
+
+    service.set_rate(&rate(Local, "0.15", Some(1000))).unwrap();
+    service.set_rate(&rate(Cloud, "0.08", Some(500))).unwrap();
+    service.set_rate(&rate(Local, "0.2", Some(2000))).unwrap();
+    let rates = service.rates().unwrap();
+    let shown: Vec<_> = rates
+        .iter()
+        .map(|r| (r.series, r.micros_per_kwh.as_str(), r.from_ms))
+        .collect();
+    assert_eq!(shown, [(Local, "200000", 2000), (Cloud, "80000", 500)]);
+    for from in [Some(2000), Some(1500), Some(-1), Some(i64::MAX)] {
+        let refused = service.set_rate(&rate(Local, "0.3", from));
+        assert_eq!(refused, Err(ServiceError::RateOrder));
+    }
+}
+
+#[test]
+fn exports_match_the_window_and_never_replace_a_file() {
+    let rig = Rig::new();
+    append(&rig.claude(), &[claude_line("msg_a", 5)]);
+    let service = rig.start();
+    service
+        .set_enabled(SourceName::ClaudeHistory, true)
+        .unwrap();
+    wait_for("import", || {
+        requests(&service, SourceName::ClaudeHistory) == 1
+    });
+    let day = 86_400_000;
+    let start = 1_767_312_000_000; // 2026-01-02T00:00:00Z
+    let boundaries = [start - day, start, start + day];
+    let mut names = Vec::new();
+    for format in [ExportFormat::Csv, ExportFormat::Csv, ExportFormat::Json] {
+        names.push(service.export(format, &boundaries).unwrap());
+    }
+    assert_ne!(names[0], names[1]);
+    let read = |name: &String| fs::read_to_string(rig.root.join("exports").join(name)).unwrap();
+    let csv = read(&names[0]);
+    let lines: Vec<_> = csv.lines().collect();
+    assert_eq!(lines.len(), 2);
+    let expected = "2026-01-02T00:00:00Z,2026-01-03T00:00:00Z,claudeHistory,synthetic-claude,1,0,0,200,0,5,0,60,0,40,0,,1,205,0";
+    assert_eq!(lines[1], expected);
+    let json: Value = serde_json::from_str(&read(&names[2])).unwrap();
+    assert_eq!(json["usage"]["rows"][0]["output"]["known"], "5");
+    // The reasoning count was not reported. Unknown is not zero.
+    assert_eq!(json["usage"]["rows"][0]["reasoning"]["known"], Value::Null);
+    for bad in [&[][..], &[5], &[5, 5], &[9, 5]] {
+        let refused = service.export(ExportFormat::Csv, bad);
+        assert_eq!(refused, Err(ServiceError::InvalidInput));
+    }
+}
+
+#[test]
+fn deleting_history_is_limited_to_one_source_and_is_not_undone_by_the_next_scan() {
+    let rig = Rig::new();
+    let (claude, codex) = (SourceName::ClaudeHistory, SourceName::CodexHistory);
+    append(&rig.claude(), &[claude_line("msg_a", 5)]);
+    append(&rig.codex(), &[codex_line("resp_a")]);
+    let original = fs::read(rig.claude()).unwrap();
+    let service = rig.start();
+    service.set_enabled(claude, true).unwrap();
+    service.set_enabled(codex, true).unwrap();
+    wait_for("imports", || {
+        requests(&service, claude) == 1 && requests(&service, codex) == 1
+    });
+    assert_eq!(service.delete_history(claude), Ok(1));
+    assert_eq!(
+        (requests(&service, claude), requests(&service, codex)),
+        (0, 1)
+    );
+    assert_eq!(fs::read(rig.claude()).unwrap(), original);
+    drop(service);
+    let service = rig.start();
+    append(&rig.claude(), &[claude_line("msg_b", 6)]);
+    service.refresh();
+    wait_for("new line only", || requests(&service, claude) == 1);
+    let usage = service.usage(&ALL_TIME).unwrap();
+    let row = usage.rows.iter().find(|r| r.source == claude).unwrap();
+    assert_eq!(row.output.known.as_deref(), Some("6"));
+}
+
+#[test]
+fn telemetry_reports_sensors_or_says_that_there_are_none() {
+    let rig = Rig::new();
+    let name = SourceName::Telemetry;
+    let service = rig.start();
+    service.set_enabled(name, true).unwrap();
+    // The result depends on the computer. Both answers are honest ones.
+    wait_for("first sample", || {
+        source(&service, name).last_success_ms.is_some()
+    });
+    let view = source(&service, name);
+    let expected = match view.sensors.iter().any(|s| s.readable) {
+        true => SourceState::Active,
+        false => SourceState::Unsupported,
+    };
+    assert_eq!(view.state, expected);
+    service.set_enabled(name, false).unwrap();
+    assert_eq!(source(&service, name).state, SourceState::Off);
+    assert!(service.delete_history(name).is_ok());
+    assert!(service.energy(&ALL_TIME).unwrap().is_empty());
+}

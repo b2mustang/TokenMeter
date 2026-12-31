@@ -2,8 +2,8 @@
 use std::time::Duration;
 
 use tokenmeter_core::energy::{
-    ElectricityRate, PowerSample, Quality, RateSeries, RateSource, SensorDescriptor, SensorKind,
-    TaxTreatment,
+    ElectricityRate, PowerSample, Quality, RateRepository, RateSeries, RateSource,
+    SensorDescriptor, SensorKind, TaxTreatment,
 };
 use tokenmeter_core::storage::{
     Coverage, Provider, ScopeKind, SourceKind, SourceRegistration, Store, StoreError,
@@ -216,6 +216,27 @@ fn a_rate_change_prices_each_side_at_its_own_rate() {
     let total = store.energy_breakdown(HOST, &[0, HOUR_MS]).unwrap();
     assert_eq!((total[0].uwh, total[0].unpriced_uwh), (12_000_000, 0));
     assert_eq!(total[0].costs[0].1, 1_800);
+
+    // Deleting one computer's energy leaves another's, and the rates.
+    assert_eq!(store.delete_energy_history(Uuid::from_u128(99)), Ok(0));
+    assert_eq!(store.energy_breakdown(HOST, &[0, HOUR_MS]).unwrap(), total);
+    assert_eq!(store.delete_energy_history(HOST), Ok(2));
+    assert!(
+        store
+            .energy_breakdown(HOST, &[0, HOUR_MS])
+            .unwrap()
+            .is_empty()
+    );
+    assert!(store.rate_at(local, 60_000).unwrap().is_some());
+    // The next readings are recorded as usual.
+    for second in [130, 140] {
+        meter.record(&mut store, &[gpu(second, 360_000)]).unwrap();
+    }
+    meter.flush(&mut store).unwrap();
+    assert_eq!(
+        store.energy_breakdown(HOST, &[0, HOUR_MS]).unwrap()[0].uwh,
+        1_000_000
+    );
 }
 
 #[test]
