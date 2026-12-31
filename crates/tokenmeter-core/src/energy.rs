@@ -1,7 +1,9 @@
 //! Scoped sensor and price contracts. The reference arithmetic operates on a
 //! single sensor interval and a single currency.
+mod history;
 pub mod records;
 use crate::storage::{Store, StoreError};
+pub use history::EnergyGroup;
 use iso_currency::Currency;
 use rusqlite::{OptionalExtension, params};
 use uuid::Uuid;

@@ -1,0 +1,9 @@
+[package]
+name = "tokenmeter-telemetry"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+tokenmeter-core = { path = "../tokenmeter-core" }
+uuid = { version = "=1.29.3", features = ["v4"] }

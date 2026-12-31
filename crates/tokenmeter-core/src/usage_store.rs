@@ -7,6 +7,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 mod breakdown;
+pub(crate) use breakdown::check_boundaries;
 pub use breakdown::{MAX_BUCKETS, UsageGroup};
 
 pub type IdentityDigest = [u8; 32];

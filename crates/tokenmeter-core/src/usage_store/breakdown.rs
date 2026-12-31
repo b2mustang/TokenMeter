@@ -18,6 +18,18 @@ pub struct UsageGroup {
     pub summary: UsageSummary,
 }
 
+/// The first and last of 2 to `MAX_BUCKETS + 1` strictly increasing boundaries.
+pub(crate) fn check_boundaries(boundaries: &[i64]) -> Result<(i64, i64), StoreError> {
+    match boundaries {
+        [first, .., last]
+            if boundaries.len() <= MAX_BUCKETS + 1 && boundaries.is_sorted_by(|a, b| a < b) =>
+        {
+            Ok((*first, *last))
+        }
+        _ => Err(StoreError::Invalid),
+    }
+}
+
 impl Store {
     /// Group canonical events between consecutive UTC boundaries. The caller
     /// derives the boundaries from its timezone, including its DST rules. Events
@@ -28,12 +40,7 @@ impl Store {
         host: Uuid,
         boundaries: &[i64],
     ) -> Result<Vec<UsageGroup>, StoreError> {
-        let [first, .., last] = boundaries else {
-            return Err(StoreError::Invalid);
-        };
-        if boundaries.len() > MAX_BUCKETS + 1 || !boundaries.is_sorted_by(|a, b| a < b) {
-            return Err(StoreError::Invalid);
-        }
+        let (first, last) = check_boundaries(boundaries)?;
         let mut statement = self.conn.prepare_cached(
             "SELECT quality,unresolved_overlap,outcome,input_total,output_total,cache_read,cache_write,
                     reasoning,normalized_total,event_at_ms,display_name
