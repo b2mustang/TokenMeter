@@ -608,6 +608,7 @@ fn alerts_need_a_choice_and_a_current_reading_and_survive_a_restart() {
         service.set_preferences(&Preferences {
             run_in_background: true,
             alert_percent,
+            subscriptions: Vec::new(),
         })
     };
     for invalid in [0, 101] {
@@ -781,16 +782,91 @@ fn exports_match_the_window_and_never_replace_a_file() {
     let csv = read(&names[0]);
     let lines: Vec<_> = csv.lines().collect();
     assert_eq!(lines.len(), 2);
-    let expected = "2026-01-02T00:00:00Z,2026-01-03T00:00:00Z,claudeHistory,synthetic-claude,1,0,0,200,0,5,0,60,0,40,0,,1,205,0";
+    let columns = |line: &str| line.split(',').count();
+    assert_eq!(columns(lines[0]), columns(lines[1]));
+    let expected = "2026-01-02T00:00:00Z,2026-01-03T00:00:00Z,claudeHistory,synthetic-claude,1,0,0,200,0,5,0,60,0,40,0,,1,205,0,,0,1";
     assert_eq!(lines[1], expected);
     let json: Value = serde_json::from_str(&read(&names[2])).unwrap();
     assert_eq!(json["usage"]["rows"][0]["output"]["known"], "5");
     // The reasoning count was not reported. Unknown is not zero.
     assert_eq!(json["usage"]["rows"][0]["reasoning"]["known"], Value::Null);
+    // Neither is an unknown price.
+    assert_eq!(json["usage"]["rows"][0]["listCost"]["nanoUsd"], Value::Null);
+    assert_eq!(json["usage"]["rows"][0]["listCost"]["unpriced"], 1);
     for bad in [&[][..], &[5], &[5, 5], &[9, 5]] {
         let refused = service.export(ExportFormat::Csv, bad);
         assert_eq!(refused, Err(ServiceError::InvalidInput));
     }
+}
+
+#[test]
+fn a_listed_model_shows_what_its_requests_would_cost_through_the_api() {
+    let rig = Rig::new();
+    let mut line = claude_line("msg_a", 5);
+    line["message"]["model"] = json!("claude-haiku-4-5-20251001");
+    append(&rig.claude(), &[line]);
+    let service = rig.start();
+    service
+        .set_enabled(SourceName::ClaudeHistory, true)
+        .unwrap();
+    wait_for("import", || {
+        requests(&service, SourceName::ClaudeHistory) == 1
+    });
+    let usage = service.usage(&ALL_TIME).unwrap();
+    let cost = usage.rows[0].list_cost.as_ref().unwrap();
+    // 100 new, 60 cached, 30 and 10 written and 5 output tokens.
+    let nano = 100 * 1_000 + 60 * 100 + 30 * 1_250 + 10 * 2_000 + 5 * 5_000;
+    assert_eq!(cost.nano_usd, Some(nano.to_string()));
+    assert_eq!((cost.priced, cost.at_least, cost.unpriced), (1, 0, 0));
+    let name = service.export(ExportFormat::Csv, &ALL_TIME).unwrap();
+    let csv = fs::read_to_string(rig.root.join("exports").join(name)).unwrap();
+    assert!(csv.lines().nth(1).unwrap().ends_with(",0.000188500,0,0"));
+}
+
+#[test]
+fn subscriptions_are_kept_as_typed_and_refused_when_they_make_no_sense() {
+    let rig = Rig::new();
+    let service = rig.start();
+    let plan = |name: &str, currency: &str, price: &str| Subscription {
+        name: name.into(),
+        currency: currency.into(),
+        price_per_month: price.into(),
+    };
+    let save = |service: &Service, subscriptions: Vec<Subscription>| {
+        service.set_preferences(&Preferences {
+            subscriptions,
+            ..service.preferences()
+        })
+    };
+    let good = plan("Synthetic plan", "EUR", "20.50");
+    let long = "x".repeat(41);
+    for bad in [
+        plan("", "EUR", "20"),
+        plan(" padded", "EUR", "20"),
+        plan("two\nlines", "EUR", "20"),
+        plan(&long, "EUR", "20"),
+        plan("a", "XYZ", "20"),
+        plan("a", "eur", "20"),
+        plan("a", "EUR", "-20"),
+        plan("a", "EUR", "20,50"),
+        plan("a", "EUR", "1e3"),
+        plan("a", "EUR", ""),
+    ] {
+        let refused = save(&service, vec![good.clone(), bad.clone()]);
+        assert_eq!(refused, Err(ServiceError::InvalidInput), "{bad:?}");
+    }
+    let refused = save(&service, vec![good.clone(); 21]);
+    assert_eq!(refused, Err(ServiceError::InvalidInput));
+    save(&service, vec![good.clone()]).unwrap();
+    drop(service);
+    // An installation from before subscriptions existed still opens.
+    let path = rig.config.data_dir.join("profile.json");
+    let mut profile: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(rig.start().preferences().subscriptions, [good]);
+    let preferences = profile["preferences"].as_object_mut().unwrap();
+    preferences.remove("subscriptions").unwrap();
+    fs::write(&path, profile.to_string()).unwrap();
+    assert_eq!(rig.start().preferences(), Preferences::default());
 }
 
 #[test]

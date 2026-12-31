@@ -110,6 +110,10 @@ th:first-child { text-align: left; padding-left: 0; }
 .state-folderMissing > span, .state-unsupported > span, .state-error > span { color: var(--warning); font-weight: 700; }
 .setup, .plain { margin-top: .75rem; }
 .gaps { margin-top: .75rem; padding-left: 1.1rem; list-style: disc; color: var(--ink-soft); font-size: .9rem; line-height: 1.6; }
+.costs { grid-template-columns: repeat(auto-fit, minmax(12.5rem, 1fr)); }
+.allowance button { margin-top: .5rem; }
+.amounts { display: grid; gap: .4rem; margin-top: .75rem; }
+.amounts li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; padding: .35rem 0; border-bottom: 1px solid var(--grid); }
 .confirm { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; color: var(--ink-soft); font-size: .9rem; }
 .confirm > span { flex-basis: 100%; }
 label { display: grid; gap: .3rem; color: var(--ink-soft); font-size: .85rem; }

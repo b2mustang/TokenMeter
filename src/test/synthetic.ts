@@ -48,6 +48,10 @@ function row(source: string, model: string | null, bucket: number | null, reques
     cacheWrite: total(source === 'ollama' ? null : Math.round(input * 0.1), source === 'ollama' ? requests : 0),
     reasoning: total(source === 'codexHistory' ? Math.round(output * 0.4) : null, source === 'codexHistory' ? 0 : requests),
     total: total(input + output),
+    // An invented price. Synthetic models have none.
+    listCost: source === 'ollama' ? null : {
+      nanoUsd: String(input * 2_000 + output * 10_000), priced: requests, atLeast: source === 'codexHistory' ? 2 : 0, unpriced: 0,
+    },
   };
 }
 
@@ -61,7 +65,7 @@ export function usage(boundaries: number[]) {
       ...(bucket % 3 ? [row('ollama', 'synthetic-local:8b', bucket, 5, Math.round(160_000 * wave) + 1_000, 6_000)] : []),
     ];
   });
-  return { boundaries, rows: [...rows, row('claudeHistory', 'synthetic-large', null, 3, 100, 5)] };
+  return { boundaries, pricesCheckedOn: '2026-01-05', rows: [...rows, row('claudeHistory', 'synthetic-large', null, 3, 100, 5)] };
 }
 
 export const energy = (boundaries: number[]) => boundaries.slice(1).flatMap((_, bucket) => bucket % 7 === 5 ? [] : [{
@@ -72,5 +76,8 @@ export const energy = (boundaries: number[]) => boundaries.slice(1).flatMap((_, 
 export const rates = [
   { series: 'local', currency: 'USD', microsPerKwh: '150000', fromMs: Date.UTC(2026, 0, 5), taxes: 'included' },
 ];
-export const preferences = { runInBackground: false, alertPercent: null as number | null };
+export const preferences = {
+  runInBackground: false, alertPercent: null as number | null,
+  subscriptions: [{ name: 'Synthetic plan', currency: 'USD', pricePerMonth: '20.50' }],
+};
 export const status = { appName: 'TokenMeter', version: '0.0.0-test', buildTarget: 'synthetic-target' };

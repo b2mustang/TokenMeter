@@ -356,7 +356,9 @@ mod tests {
         assert_eq!(token, Err(json!("invalidInput")));
         let range = json!({"boundaries": [0, 1000]});
         let usage = call("get_usage", range.clone()).unwrap();
-        assert_eq!(usage, json!({"boundaries": [0, 1000], "rows": []}));
+        assert_eq!(usage["boundaries"], json!([0, 1000]));
+        assert_eq!(usage["rows"], json!([]));
+        assert!(usage["pricesCheckedOn"].is_string());
         assert_eq!(call("get_energy", range.clone()), Ok(json!([])));
         let backwards = call("get_usage", json!({"boundaries": [5, 1]}));
         assert_eq!(backwards, Err(json!("invalidInput")));
@@ -381,15 +383,20 @@ mod tests {
         assert!(root.join(name.unwrap().as_str().unwrap()).is_file());
         assert_eq!(call("set_paused", json!({"paused": true})), Ok(Value::Null));
         assert_eq!(call("get_overview", json!({})).unwrap()["paused"], true);
-        let off = json!({"runInBackground": false, "alertPercent": null});
+        let off = json!({"runInBackground": false, "alertPercent": null, "subscriptions": []});
         assert_eq!(call("get_preferences", json!({})), Ok(off));
         let change =
             |preferences: Value| call("set_preferences", json!({"preferences": preferences}));
-        let on = json!({"runInBackground": true, "alertPercent": 90});
+        let plan = |price: &str| {
+            json!({"runInBackground": true, "alertPercent": 90, "subscriptions":
+                [{"name": "Synthetic", "currency": "EUR", "pricePerMonth": price}]})
+        };
+        let on = plan("20.50");
         assert_eq!(change(on.clone()), Ok(Value::Null));
         assert_eq!(call("get_preferences", json!({})), Ok(on));
         let above = json!({"runInBackground": true, "alertPercent": 101});
         assert_eq!(change(above), Err(json!("invalidInput")));
+        assert_eq!(change(plan("free")), Err(json!("invalidInput")));
         assert!(change(json!({"runInBackground": true, "command": "x"})).is_err());
         let deleted = call("delete_history", json!({"source": "claudeHistory"}));
         assert_eq!(deleted, Ok(json!(0)));

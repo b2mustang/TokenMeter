@@ -2,6 +2,7 @@
 
 pub mod energy;
 pub mod log_import;
+pub mod pricing;
 pub mod quota;
 pub mod storage;
 pub mod usage;

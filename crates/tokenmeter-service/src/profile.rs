@@ -93,7 +93,19 @@ pub(crate) struct SourceSettings {
     pub gateway: Option<GatewaySettings>,
 }
 
-/// Choices about the application itself. Both are off until the user decides.
+/// A plan that the user pays for, as they typed it. TokenMeter cannot see what
+/// a provider charges.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Subscription {
+    pub name: String,
+    /// A three-letter code, such as `USD`.
+    pub currency: String,
+    /// A plain decimal, such as `20.00`.
+    pub price_per_month: String,
+}
+
+/// The user's own choices and amounts. Everything is off or empty at first.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Preferences {
@@ -101,6 +113,8 @@ pub struct Preferences {
     pub run_in_background: bool,
     /// Alert when an allowance window reaches this percentage.
     pub alert_percent: Option<u8>,
+    #[serde(default)]
+    pub subscriptions: Vec<Subscription>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]

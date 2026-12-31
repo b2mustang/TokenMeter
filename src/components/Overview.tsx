@@ -1,11 +1,13 @@
 import type { ReactNode } from 'react';
-import type { Energy, Overview as OverviewData, SourceName, Total, Usage, UsageRow } from '../lib/desktop';
-import { addTotals, ago, compact, day, duration, exact, groupBy, moment, money, plural, sourceLabels, wattHours, windowLabel } from '../lib/format';
+import type { Energy, ListCost, Overview as OverviewData, SourceName, Subscription, Total, Usage, UsageRow } from '../lib/desktop';
+import {
+  addCosts, addTotals, ago, compact, day, duration, exact, groupBy, listPrice, moment, money, plural, sensorLabels, sourceLabels, wattHours, windowLabel,
+} from '../lib/format';
 import { ColumnChart, type Series } from './ColumnChart';
+import { Costs } from './Costs';
 
 /** Fixed order and colors. A tool keeps its color whatever else is shown. */
 const usageSources: SourceName[] = ['claudeHistory', 'codexHistory', 'ollama', 'lmStudio'];
-const sensorLabels: Record<string, string> = { gpu: 'Graphics energy', cpu: 'Processor energy' };
 
 function Tile({ label, value, children }: { label: string; value: string; children?: ReactNode }) {
   return <div className="tile"><dt>{label}</dt><dd><strong>{value}</strong>{children}</dd></div>;
@@ -16,6 +18,15 @@ function Count({ total }: { total: Total }) {
   return <td>
     {total.known === null ? <span title="Not reported">–</span> : exact(total.known)}
     {total.known !== null && total.unknownEvents > 0 && <small>{exact(total.unknownEvents)} not reported</small>}
+  </td>;
+}
+
+/** The API estimate of one model. A dash never stands for free. */
+function Price({ cost }: { cost: ListCost }) {
+  const price = listPrice(cost);
+  return <td>
+    {price ?? <span title={cost ? 'No known price' : 'Runs on this computer'}>–</span>}
+    {price !== null && cost !== null && cost.unpriced > 0 && <small>{exact(cost.unpriced)} left out</small>}
   </td>;
 }
 
@@ -43,8 +54,8 @@ function Allowance({ label, reading }: { label: string; reading: Reading | null 
   </div>;
 }
 
-export function Overview({ overview, usage, energy, onSources }: {
-  overview: OverviewData; usage: Usage; energy: Energy[]; onSources: () => void;
+export function Overview({ overview, usage, energy, subscriptions, onSources, onRates }: {
+  overview: OverviewData; usage: Usage; energy: Energy[]; subscriptions: Subscription[]; onSources: () => void; onRates: () => void;
 }) {
   const dated = usage.rows.filter(row => row.bucket !== null);
   const undated = usage.rows.filter(row => row.bucket === null).reduce((n, row) => n + row.requests, 0);
@@ -74,6 +85,7 @@ export function Overview({ overview, usage, energy, onSources }: {
     .map(rows => ({
       rows,
       total: addTotals(rows.map(r => r.total)),
+      cost: addCosts(rows.map(r => r.listCost)),
       requests: rows.reduce((n, r) => n + r.requests, 0),
     }))
     .sort((a, b) => Number((b.total.known ?? -1n) - (a.total.known ?? -1n)));
@@ -100,6 +112,7 @@ export function Overview({ overview, usage, energy, onSources }: {
         </Tile>;
       })}
     </dl>
+    <Costs usage={usage} rows={dated} energy={energy} subscriptions={subscriptions} onRates={onRates} />
     {quota && <section className="card" aria-labelledby="allowance-heading">
       <h2 id="allowance-heading">Claude Code allowance</h2>
       <dl className="allowances">
@@ -124,16 +137,17 @@ export function Overview({ overview, usage, energy, onSources }: {
     {models.length > 0 && <section className="card" aria-labelledby="models-heading">
       <h2 id="models-heading">Tokens by model</h2>
       <div className="scroll"><table>
-        <thead><tr>{['Model', 'Requests', 'Input', 'Cache read', 'Cache write', 'Output', 'Reasoning', 'Total'].map(h => <th scope="col" key={h}>{h}</th>)}</tr></thead>
-        <tbody>{models.map(({ rows, total, requests }) => <tr key={`${rows[0].source}/${rows[0].model}`}>
+        <thead><tr>{['Model', 'Requests', 'Input', 'Cache read', 'Cache write', 'Output', 'Reasoning', 'Total', 'At API prices'].map(h => <th scope="col" key={h}>{h}</th>)}</tr></thead>
+        <tbody>{models.map(({ rows, total, cost, requests }) => <tr key={`${rows[0].source}/${rows[0].model}`}>
           <th scope="row">{rows[0].model ?? 'Unknown model'}<small>{sourceLabels[rows[0].source]}</small></th>
           <td>{exact(requests)}</td>
           {(['input', 'cacheRead', 'cacheWrite', 'output', 'reasoning'] as const).map(name =>
             <Count key={name} total={addTotals(rows.map(r => r[name]))} />)}
           <Count total={total} />
+          <Price cost={cost} />
         </tr>)}</tbody>
       </table></div>
-      <p className="note">Input includes cache tokens, and output includes reasoning tokens. A dash means not reported.</p>
+      <p className="note">Input includes cache tokens, and output includes reasoning tokens. A dash means not reported, or no known price.</p>
     </section>}
     {undated > 0 && <p className="note">{plural(undated, 'request')} without a recorded time {undated === 1 ? 'is' : 'are'} not shown here. Exports include them.</p>}
     {sensors.map(sensor => {

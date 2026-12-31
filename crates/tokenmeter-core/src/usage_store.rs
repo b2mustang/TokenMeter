@@ -728,14 +728,15 @@ impl UsageQuery {
 
 /// Add one event, selected as quality, overlap, outcome and the six counters.
 /// Conflicted and unresolved events are counted and stay out of every sum.
-fn scan_event(row: &rusqlite::Row<'_>, result: &mut UsageSummary) -> Result<(), StoreError> {
+/// Returns whether the event is part of the sums.
+fn scan_event(row: &rusqlite::Row<'_>, result: &mut UsageSummary) -> Result<bool, StoreError> {
     result.canonical_events += 1;
     let quality: String = row.get(0)?;
     let overlap: bool = row.get(1)?;
     result.conflicted_events += usize::from(quality == "conflict");
     result.unresolved_overlap += usize::from(overlap);
     if quality == "conflict" || overlap {
-        return Ok(());
+        return Ok(false);
     }
     result.included_events += 1;
     let outcome: String = row.get(2)?;
@@ -746,7 +747,7 @@ fn scan_event(row: &rusqlite::Row<'_>, result: &mut UsageSummary) -> Result<(), 
     result.cache_write.add(row.get(6)?);
     result.reasoning.add(row.get(7)?);
     result.total.add(row.get(8)?);
-    Ok(())
+    Ok(true)
 }
 
 impl Store {

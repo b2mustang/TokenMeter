@@ -45,12 +45,15 @@ const sourceView = record({
 const overview = record({ problem: nullable(problem), paused: flag, sources: list(sourceView) });
 
 const total = record({ known: nullable(whole), unknownEvents: count });
+/** At published API list prices. Null for a model that ran on this computer. */
+const listCost = nullable(record({ nanoUsd: nullable(whole), priced: count, atLeast: count, unpriced: count }));
 const usageRow = record({
   source: sourceName, model: nullable(text), bucket: nullable(count),
   requests: count, incomplete: count, excluded: count,
   input: total, output: total, cacheRead: total, cacheWrite: total, reasoning: total, total,
+  listCost,
 });
-const usage = record({ boundaries: list(instant), rows: list(usageRow) });
+const usage = record({ boundaries: list(instant), pricesCheckedOn: text, rows: list(usageRow) });
 
 const energy = list(record({
   sensor: count, group: count, kind: text, bucket: count,
@@ -64,7 +67,8 @@ const rates = list(record({
   taxes: oneOf('included', 'excluded', 'unknown'),
 }));
 
-const preferences = record({ runInBackground: flag, alertPercent: nullable(count) });
+const subscription = record({ name: text, currency: text, pricePerMonth: text });
+const preferences = record({ runInBackground: flag, alertPercent: nullable(count), subscriptions: list(subscription) });
 
 export type AppStatus = Shape<typeof appStatus>;
 export type SourceName = Shape<typeof sourceName>;
@@ -73,11 +77,13 @@ export type Overview = Shape<typeof overview>;
 export type SourceView = Shape<typeof sourceView>;
 export type QuotaWindow = Shape<typeof quotaWindow>;
 export type Total = Shape<typeof total>;
+export type ListCost = Shape<typeof listCost>;
 export type UsageRow = Shape<typeof usageRow>;
 export type Usage = Shape<typeof usage>;
 export type Energy = Shape<typeof energy>[number];
 export type Rate = Shape<typeof rates>[number];
 export type Preferences = Shape<typeof preferences>;
+export type Subscription = Shape<typeof subscription>;
 export interface RateInput {
   series: Rate['series'];
   currency: string;

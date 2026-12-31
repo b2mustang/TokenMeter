@@ -68,9 +68,13 @@ For an installation smoke test, record the run, package hash, OS build, native a
 
 ## Source and permission boundaries
 
-The local main window can call fifteen commands, listed in `src-tauri/build.rs` and `src-tauri/capabilities/default.json`. They return the build information and sanitized views, and change the user's own choices: sources, pause, rates, exports, deletion, background use and alerts. One command shows a fixed test notification. No command accepts a file path, a network address or free text apart from a price and a currency code, which are parsed strictly. Errors are fixed codes. The production page uses bundled assets, a restrictive CSP and a capability scoped to that window. Development uses a separate CSP for the loopback server. The window checks the form of every reply and shows an error for anything else.
+The local main window can call fifteen commands, listed in `src-tauri/build.rs` and `src-tauri/capabilities/default.json`. They return the build information and sanitized views, and change the user's own choices: sources, pause, rates, subscription amounts, exports, deletion, background use and alerts. One command shows a fixed test notification. No command accepts a file path, a network address or free text, apart from prices and currency codes, which are parsed strictly, and the name of a subscription, which is limited to 40 characters. Errors are fixed codes. The production page uses bundled assets, a restrictive CSP and a capability scoped to that window. Development uses a separate CSP for the loopback server. The window checks the form of every reply and shows an error for anything else.
 
 The window calls `tokenmeter-service`, which owns collection. See [Collection service and validation](SERVICE_VALIDATION.md).
+
+### API list prices
+
+`crates/tokenmeter-core/src/pricing.rs` holds the prices for the API estimate. To update them, read both pages named at the top of that file, change the table and set `PRICES_CHECKED_ON` to that day, in one commit. Check every row, because the helper functions derive cache writes and large requests from fixed ratios that a new model may not follow. Do not add a model without a published price. See [Costs](SERVICE_VALIDATION.md#costs).
 
 ### Headless storage
 

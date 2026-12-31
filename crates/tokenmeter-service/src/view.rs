@@ -1,7 +1,8 @@
 //! What the desktop window receives. Counts travel as decimal strings, because
 //! JavaScript numbers are not exact at every size. Unknown is never zero.
 use serde::{Deserialize, Serialize};
-use tokenmeter_core::usage_store::{MetricTotal, UsageSummary};
+use tokenmeter_core::pricing::ListCost;
+use tokenmeter_core::usage_store::{MetricTotal, UsageGroup};
 
 use crate::allowance::AllowanceWindow;
 use crate::profile::SourceName;
@@ -123,6 +124,30 @@ impl From<&MetricTotal> for TotalView {
     }
 }
 
+/// What requests would have cost through the API, at published list prices.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListCostView {
+    /// Billionths of a US dollar. None when no request has a known price.
+    pub nano_usd: Option<String>,
+    pub priced: usize,
+    /// Priced requests that may have cost more, because the record leaves out
+    /// how a cache write was priced.
+    pub at_least: usize,
+    pub unpriced: usize,
+}
+
+impl From<&ListCost> for ListCostView {
+    fn from(cost: &ListCost) -> Self {
+        Self {
+            nano_usd: (cost.priced > 0).then(|| cost.nano_usd.to_string()),
+            priced: cost.priced,
+            at_least: cost.at_least,
+            unpriced: cost.unpriced,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageRow {
@@ -140,19 +165,17 @@ pub struct UsageRow {
     pub cache_write: TotalView,
     pub reasoning: TotalView,
     pub total: TotalView,
+    /// None when the model ran on this computer.
+    pub list_cost: Option<ListCostView>,
 }
 
 impl UsageRow {
-    pub(crate) fn new(
-        source: SourceName,
-        model: Option<String>,
-        bucket: Option<usize>,
-        summary: &UsageSummary,
-    ) -> Self {
+    pub(crate) fn new(source: SourceName, group: UsageGroup) -> Self {
+        let summary = &group.summary;
         Self {
             source,
-            model,
-            bucket,
+            model: group.model,
+            bucket: group.bucket,
             requests: summary.included_events,
             incomplete: summary.incomplete_events,
             excluded: summary.canonical_events - summary.included_events,
@@ -162,6 +185,7 @@ impl UsageRow {
             cache_write: (&summary.cache_write).into(),
             reasoning: (&summary.reasoning).into(),
             total: (&summary.total).into(),
+            list_cost: group.list_cost.as_ref().map(Into::into),
         }
     }
 }
@@ -170,6 +194,8 @@ impl UsageRow {
 #[serde(rename_all = "camelCase")]
 pub struct UsageView {
     pub boundaries: Vec<i64>,
+    /// The day on which the list prices were read, as YYYY-MM-DD.
+    pub prices_checked_on: &'static str,
     pub rows: Vec<UsageRow>,
 }
 

@@ -2,7 +2,9 @@
 use std::collections::BTreeMap;
 
 use super::{UsageSummary, scan_event};
+use crate::pricing::ListCost;
 use crate::storage::{Store, StoreError};
+use crate::usage::TokenCounts;
 use rusqlite::params;
 use uuid::Uuid;
 
@@ -16,6 +18,9 @@ pub struct UsageGroup {
     /// Index into the supplied buckets. `None` when the event has no known time.
     pub bucket: Option<usize>,
     pub summary: UsageSummary,
+    /// What the included events would cost through the API. `None` when they ran
+    /// on this computer.
+    pub list_cost: Option<ListCost>,
 }
 
 /// The first and last of 2 to `MAX_BUCKETS + 1` strictly increasing boundaries.
@@ -43,25 +48,45 @@ impl Store {
         let (first, last) = check_boundaries(boundaries)?;
         let mut statement = self.conn.prepare_cached(
             "SELECT quality,unresolved_overlap,outcome,input_total,output_total,cache_read,cache_write,
-                    reasoning,normalized_total,event_at_ms,display_name
-             FROM usage_events LEFT JOIN models USING(model_id)
+                    reasoning,normalized_total,event_at_ms,display_name,account_scopes.provider_id,
+                    input_uncached,cache_write_5m,cache_write_1h
+             FROM usage_events JOIN account_scopes USING(scope_id) LEFT JOIN models USING(model_id)
              WHERE scope_id=?1 AND host_id=?2
                AND (event_at_ms IS NULL OR (event_at_ms>=?3 AND event_at_ms<?4))",
         )?;
         let mut rows =
             statement.query(params![scope.to_string(), host.to_string(), first, last])?;
-        let mut groups = BTreeMap::<(Option<usize>, Option<String>), UsageSummary>::new();
+        let mut groups = BTreeMap::<(Option<usize>, Option<String>), (UsageSummary, _)>::new();
         while let Some(row) = rows.next()? {
             let at: Option<i64> = row.get(9)?;
             let bucket = at.map(|at| boundaries.partition_point(|&edge| edge <= at) - 1);
-            scan_event(row, groups.entry((bucket, row.get(10)?)).or_default())?;
+            let model: Option<String> = row.get(10)?;
+            let provider: String = row.get(11)?;
+            let (summary, cost) = groups
+                .entry((bucket, model.clone()))
+                .or_insert_with(|| (UsageSummary::default(), ListCost::new(&provider)));
+            let included = scan_event(row, summary)?;
+            if let (true, Some(cost)) = (included, cost) {
+                let counts = TokenCounts {
+                    input_total: row.get(3)?,
+                    output_total: row.get(4)?,
+                    cache_read: row.get(5)?,
+                    cache_write: row.get(6)?,
+                    input_uncached: row.get(12)?,
+                    cache_write_5m: row.get(13)?,
+                    cache_write_1h: row.get(14)?,
+                    ..Default::default()
+                };
+                cost.add(&provider, model.as_deref(), &counts);
+            }
         }
         Ok(groups
             .into_iter()
-            .map(|((bucket, model), summary)| UsageGroup {
+            .map(|((bucket, model), (summary, list_cost))| UsageGroup {
                 model,
                 bucket,
                 summary,
+                list_cost,
             })
             .collect())
     }

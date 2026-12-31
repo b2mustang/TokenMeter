@@ -3,7 +3,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { ticks } from './components/ColumnChart';
-import { addTotals, dayBoundaries, duration, windowLabel } from './lib/format';
+import { addCosts, addTotals, dayBoundaries, duration, listPrice, parseMicros, windowLabel } from './lib/format';
 import { whole } from './lib/shape';
 import * as synthetic from './test/synthetic';
 
@@ -53,7 +53,7 @@ describe('starting', () => {
 
   it('asks for a choice of sources while everything is off', async () => {
     service({
-      get_overview: synthetic.emptyOverview, get_usage: ({ boundaries }) => ({ boundaries, rows: [] }),
+      get_overview: synthetic.emptyOverview, get_usage: ({ boundaries }) => ({ ...synthetic.usage(boundaries), rows: [] }),
       get_energy: () => [], get_rates: () => [],
     });
     render(<App />);
@@ -90,10 +90,12 @@ describe('overview', () => {
     service({
       get_energy: () => [],
       get_usage: ({ boundaries }) => {
-        const [row] = synthetic.usage(boundaries).rows;
+        const reply = synthetic.usage(boundaries);
+        const [row] = reply.rows;
         const none = { known: null, unknownEvents: 2 };
-        return { boundaries, rows: [
-          { ...row, requests: 2, input: none, output: { known: '0', unknownEvents: 0 }, total: none },
+        const listCost = { nanoUsd: null, priced: 0, atLeast: 0, unpriced: 2 };
+        return { ...reply, rows: [
+          { ...row, listCost, requests: 2, input: none, output: { known: '0', unknownEvents: 0 }, total: none },
           { ...row, model: 'synthetic-exact', total: { known: '9007199254740993', unknownEvents: 1 } },
         ] };
       },
@@ -104,6 +106,7 @@ describe('overview', () => {
     expect(cells[1]).toBe('–');
     expect(cells[4]).toBe('0');
     expect(cells[6]).toBe('–');
+    expect(cells[7]).toBe('–');
     // Larger than a JavaScript number can hold exactly.
     expect(within(table).getByRole('row', { name: /synthetic-exact/ }).textContent).toContain('9,007,199,254,740,993');
     expect(screen.getByText('3 requests reported no total')).toBeDefined();
@@ -118,6 +121,58 @@ describe('overview', () => {
     expect(screen.getByText('Graphics energy').parentElement?.textContent).toMatch(/kWh.*at your local rate.*Measured for .* of /);
     expect(screen.getByText(/not only AI work/)).toBeDefined();
     expect(screen.getByText(/3 requests without a recorded time are not shown/)).toBeDefined();
+  });
+
+  it('shows four kinds of cost apart and never adds them', async () => {
+    service({
+      get_usage: ({ boundaries }) => {
+        const reply = synthetic.usage(boundaries);
+        const [claude, codex, , ollama] = reply.rows;
+        return { ...reply, rows: [
+          { ...claude, listCost: { nanoUsd: '1234567890', priced: 3, atLeast: 0, unpriced: 1 } },
+          { ...codex, listCost: { nanoUsd: '1000000000', priced: 2, atLeast: 2, unpriced: 0 } },
+          { ...ollama, source: 'ollama', model: 'synthetic-local', listCost: null },
+        ] };
+      },
+      get_energy: ({ boundaries }) => synthetic.energy(boundaries).slice(0, 1),
+      get_preferences: () => ({ ...synthetic.preferences, subscriptions: [
+        { name: 'Plan A', currency: 'USD', pricePerMonth: '20.50' },
+        { name: 'Plan B', currency: 'USD', pricePerMonth: '100' },
+        { name: 'Plan C', currency: 'EUR', pricePerMonth: '9' },
+      ] }),
+    });
+    render(<App />);
+    const card = (await screen.findByRole('heading', { name: 'Costs' })).closest('section')!;
+    expect([...card.querySelectorAll('dt')].map(e => [e.textContent, e.parentElement!.querySelector('strong')!.textContent])).toEqual([
+      ['Your subscriptions', '$120.50 + €9.00 per month'],
+      ['The same tokens at API prices', 'at least $2.23'],
+      ['Electricity on this computer', '$0.03'],
+      ['Electricity of cloud models', 'Unavailable'],
+    ]);
+    expect(card.textContent).toContain('Estimate for 5 requests in 30 days');
+    expect(card.textContent).toMatch(/1 request left out.*2 requests may cost more/);
+    expect(card.textContent).toMatch(/does not add them together.*is not a bill.*Jan 5, 2026/);
+    const price = (name: RegExp) => within(screen.getByRole('row', { name })).getAllByRole('cell').at(-1)!;
+    expect(price(/synthetic-large/).textContent).toBe('$1.231 left out');
+    expect(price(/synthetic-code/).textContent).toBe('at least $1.00');
+    expect(price(/synthetic-local/).textContent).toBe('–');
+  });
+
+  it('never presents a missing cost as free', async () => {
+    service({
+      get_usage: ({ boundaries }) => {
+        const reply = synthetic.usage(boundaries);
+        return { ...reply, rows: [{ ...reply.rows[0], listCost: { nanoUsd: null, priced: 0, atLeast: 0, unpriced: 4 } }] };
+      },
+      get_energy: () => [],
+      get_preferences: () => ({ ...synthetic.preferences, subscriptions: [] }),
+    });
+    render(<App />);
+    const card = (await screen.findByRole('heading', { name: 'Costs' })).closest('section')!;
+    expect([...card.querySelectorAll('strong')].map(e => e.textContent)).toEqual(['None entered', 'No known price', 'Not measured', 'Unavailable']);
+    expect(card.textContent).not.toMatch(/[$€]\d/);
+    click('Enter a subscription');
+    expect(screen.getByRole('region', { name: 'Subscriptions' })).toBeDefined();
   });
 
   it('names each Codex limit and never shows zero for a missing answer', async () => {
@@ -211,7 +266,41 @@ describe('sources and rates', () => {
   });
 });
 
+describe('subscriptions', () => {
+  it('adds and removes an amount without touching other choices', async () => {
+    let stored = { ...synthetic.preferences, runInBackground: true, alertPercent: 80 as number | null };
+    service({
+      get_preferences: () => stored,
+      set_preferences: input => { stored = (input as unknown as { preferences: typeof stored }).preferences; return null; },
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Rates' }));
+    const card = screen.getByRole('region', { name: 'Subscriptions' });
+    expect(card.textContent).toContain('Synthetic plan $20.50 per month');
+    fireEvent.change(within(card).getByLabelText('Name'), { target: { value: ' Plan B ' } });
+    fireEvent.change(within(card).getByLabelText('Price per month'), { target: { value: '9,99' } });
+    fireEvent.change(within(card).getByLabelText('Currency'), { target: { value: 'eur' } });
+    fireEvent.submit(card.querySelector('form')!);
+    await screen.findByText('Plan B');
+    click('Remove Synthetic plan');
+    await waitFor(() => expect(screen.queryByText('Synthetic plan')).toBeNull());
+    expect(stored).toEqual({
+      runInBackground: true, alertPercent: 80,
+      subscriptions: [{ name: 'Plan B', currency: 'EUR', pricePerMonth: '9.99' }],
+    });
+  });
+});
+
 describe('numbers', () => {
+  it('reads and adds amounts exactly', () => {
+    expect(['20', '20.5', '0.000001', '999999.999999'].map(parseMicros)).toEqual([20_000_000n, 20_500_000n, 1n, 999_999_999_999n]);
+    const cost = (nanoUsd: bigint | null, atLeast = 0) => ({ nanoUsd, priced: 1, atLeast, unpriced: 2 });
+    expect(addCosts([])).toBeNull();
+    expect(addCosts([null, null])).toBeNull();
+    expect(addCosts([null, cost(null), cost(5n, 1), null, cost(6n)])).toEqual({ nanoUsd: 11n, priced: 3, atLeast: 1, unpriced: 6 });
+    expect([null, cost(null), cost(0n), cost(1_500n), cost(2_345_000_000n, 1)].map(listPrice)).toEqual([null, null, '$0.00', '$0.000002', 'at least $2.35']);
+  });
+
   it('adds known values and counts unknown ones', () => {
     expect(addTotals([])).toEqual({ known: null, unknownEvents: 0 });
     expect(addTotals([{ known: null, unknownEvents: 2 }, { known: 0n, unknownEvents: 0 }])).toEqual({ known: 0n, unknownEvents: 2 });
@@ -254,7 +343,7 @@ describe('settings', () => {
   };
 
   it('changes one choice and keeps the other', async () => {
-    let stored = { runInBackground: false, alertPercent: null as number | null };
+    let stored = synthetic.preferences;
     await open({
       get_preferences: () => stored,
       set_preferences: input => { stored = (input as unknown as { preferences: typeof stored }).preferences; return null; },
@@ -266,9 +355,9 @@ describe('settings', () => {
     await waitFor(() => expect(background().checked).toBe(true));
     fireEvent.change(level(), { target: { value: '80' } });
     await waitFor(() => expect(level().value).toBe('80'));
-    expect(stored).toEqual({ runInBackground: true, alertPercent: 80 });
+    expect(stored).toEqual({ ...synthetic.preferences, runInBackground: true, alertPercent: 80 });
     fireEvent.change(level(), { target: { value: '' } });
-    await waitFor(() => expect(stored).toEqual({ runInBackground: true, alertPercent: null }));
+    await waitFor(() => expect(stored).toEqual({ ...synthetic.preferences, runInBackground: true }));
   });
 
   it.each([

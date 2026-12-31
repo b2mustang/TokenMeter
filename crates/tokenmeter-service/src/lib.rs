@@ -12,7 +12,7 @@ mod view;
 
 pub use allowance::AllowanceWindow;
 pub use export::ExportFormat;
-pub use profile::{Preferences, SourceName};
+pub use profile::{Preferences, SourceName, Subscription};
 pub use secrets::{OsSecrets, SecretStore, SecretUnavailable};
 pub use service::{Config, Service, ServiceError};
 pub use tokenmeter_codex::limits::CodexSearch;

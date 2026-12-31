@@ -15,8 +15,9 @@ use serde::Serialize;
 use tokenmeter_claude::collector;
 use tokenmeter_codex::limits::{self, CodexSearch, LimitWindow, LimitsError};
 use tokenmeter_core::energy::{
-    ElectricityRate, RateRepository, RateSeries, RateSource, TaxTreatment,
+    Currency, ElectricityRate, RateRepository, RateSeries, RateSource, TaxTreatment,
 };
+use tokenmeter_core::pricing::PRICES_CHECKED_ON;
 use tokenmeter_core::storage::{Store, StoreError, scoped_identity};
 use tokenmeter_core::usage_store::{ModelSelection, TimeSelection, UsageQuery};
 use tokenmeter_gateway::{AccessToken, Gateway, GatewayConfig, ObservedRequest, store_requests};
@@ -28,8 +29,8 @@ use crate::allowance::{self, AllowanceWindow};
 use crate::export::{self, ExportFormat};
 use crate::logs::{LogImporter, Step};
 use crate::profile::{
-    GatewaySettings, Preferences, Profile, SourceName, SourceSettings, database, hex, is_locked,
-    lock_directory, private_directory, private_file,
+    GatewaySettings, Preferences, Profile, SourceName, SourceSettings, Subscription, database, hex,
+    is_locked, lock_directory, private_directory, private_file,
 };
 use crate::secrets::{SecretStore, SecretUnavailable};
 use crate::view::{
@@ -53,6 +54,7 @@ const LIMITS_AGAIN_AFTER: Duration = Duration::from_secs(30);
 const LIMITS_FRESH_MS: i64 = 15 * 60 * 1000;
 /// Alerts that the desktop has not shown yet.
 const MAX_ALERTS: usize = 16;
+const MAX_SUBSCRIPTIONS: usize = 20;
 const SHOW_FILE: &str = "show-window";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -992,7 +994,10 @@ impl Service {
     }
 
     pub fn set_preferences(&self, preferences: &Preferences) -> Result<(), ServiceError> {
-        if (preferences.alert_percent).is_some_and(|p| !(1..=100).contains(&p)) {
+        if (preferences.alert_percent).is_some_and(|p| !(1..=100).contains(&p))
+            || preferences.subscriptions.len() > MAX_SUBSCRIPTIONS
+            || !preferences.subscriptions.iter().all(is_valid_subscription)
+        {
             return Err(ServiceError::InvalidInput);
         }
         let mut state = lock(&self.state);
@@ -1002,14 +1007,17 @@ impl Service {
         let problem = state.problem.unwrap_or(ServiceError::Storage);
         let profile = state.profile.as_mut().ok_or(problem)?;
         let mut changed = profile.clone();
-        if changed.preferences.alert_percent != preferences.alert_percent {
+        let new_threshold = changed.preferences.alert_percent != preferences.alert_percent;
+        if new_threshold {
             // A new threshold may alert again in the same period.
             changed.alerted.clear();
         }
         changed.preferences = preferences.clone();
         changed.save(&self.config.data_dir)?;
         *profile = changed;
-        state.alerts.clear();
+        if new_threshold {
+            state.alerts.clear();
+        }
         Ok(())
     }
 
@@ -1198,15 +1206,12 @@ impl Service {
                         StoreError::Invalid => ServiceError::InvalidInput,
                         other => other.into(),
                     })?;
-                rows.extend(
-                    groups.into_iter().map(|group| {
-                        UsageRow::new(name, group.model, group.bucket, &group.summary)
-                    }),
-                );
+                rows.extend(groups.into_iter().map(|group| UsageRow::new(name, group)));
             }
         }
         Ok(UsageView {
             boundaries: boundaries.to_vec(),
+            prices_checked_on: PRICES_CHECKED_ON,
             rows,
         })
     }
@@ -1397,6 +1402,16 @@ impl Drop for Service {
 }
 
 /// Exact decimal price to millionths.
+/// A name fit to show, a known currency and an amount in plain decimals.
+fn is_valid_subscription(subscription: &Subscription) -> bool {
+    let name = &subscription.name;
+    (1..=40).contains(&name.chars().count())
+        && name.trim() == name
+        && !name.chars().any(char::is_control)
+        && subscription.currency.parse::<Currency>().is_ok()
+        && parse_micros(&subscription.price_per_month).is_some()
+}
+
 fn parse_micros(price: &str) -> Option<i64> {
     let (whole, fraction) = price.split_once('.').unwrap_or((price, "0"));
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());

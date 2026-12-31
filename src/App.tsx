@@ -3,6 +3,7 @@ import { Overview } from './components/Overview';
 import { Rates } from './components/Rates';
 import { Settings } from './components/Settings';
 import { Sources } from './components/Sources';
+import { Subscriptions } from './components/Subscriptions';
 import {
   DesktopError, exportUsage, getAppStatus, getEnergy, getOverview, getPreferences, getRates, getUsage, isTauri,
   refreshSources, setPaused, type AppStatus, type Energy, type Overview as OverviewData, type Preferences, type Rate, type Usage,
@@ -118,10 +119,14 @@ function Desktop() {
           <button type="button" className="quiet" disabled={working} onClick={() => save('json')}>Export JSON</button>
         </div>
       </div>
-      <Overview overview={data.overview} usage={data.usage} energy={data.energy} onSources={() => setView('sources')} />
+      <Overview overview={data.overview} usage={data.usage} energy={data.energy}
+        subscriptions={data.preferences.subscriptions} onSources={() => setView('sources')} onRates={() => setView('rates')} />
     </>}
     {data && view === 'sources' && <Sources sources={data.overview.sources} act={act} />}
-    {data && view === 'rates' && <Rates rates={data.rates} act={act} />}
+    {data && view === 'rates' && <>
+      <Subscriptions preferences={data.preferences} act={act} />
+      <Rates rates={data.rates} act={act} />
+    </>}
     {data && view === 'settings' && <Settings preferences={data.preferences} target={status?.buildTarget ?? ''} act={act} />}
     {status && <footer>TokenMeter {status.version}, {status.buildTarget}</footer>}
   </>;

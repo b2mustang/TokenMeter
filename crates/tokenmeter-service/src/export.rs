@@ -33,6 +33,13 @@ fn utc(ms: i64) -> String {
     )
 }
 
+/// Billionths of a dollar as a decimal, without rounding.
+fn usd(nano: &str) -> String {
+    let digits = format!("{nano:0>10}");
+    let (whole, fraction) = digits.split_at(digits.len() - 9);
+    format!("{whole}.{fraction}")
+}
+
 /// Source names are fixed, and model names allow only letters, digits and
 /// `_ - . /`, so no field needs quoting or can start a spreadsheet formula.
 fn csv(view: &UsageView) -> String {
@@ -48,6 +55,7 @@ fn csv(view: &UsageView) -> String {
     ] {
         let _ = write!(out, ",{name}_tokens,{name}_unknown_requests");
     }
+    out.push_str(",api_list_price_usd,api_price_at_least_requests,api_price_unknown_requests");
     out.push_str("\r\n");
     for row in &view.rows {
         let (start, end) = row.bucket.map_or_else(Default::default, |b| {
@@ -80,6 +88,14 @@ fn csv(view: &UsageView) -> String {
                 total.unknown_events
             );
         }
+        // Empty for a model that ran on this computer.
+        match &row.list_cost {
+            Some(cost) => {
+                let usd = cost.nano_usd.as_deref().map(usd).unwrap_or_default();
+                let _ = write!(out, ",{usd},{},{}", cost.at_least, cost.unpriced);
+            }
+            None => out.push_str(",,,"),
+        }
         out.push_str("\r\n");
     }
     out
@@ -90,7 +106,7 @@ fn json(view: &UsageView, now_ms: i64) -> Result<String, ServiceError> {
         "format": "tokenmeter-usage",
         "version": 1,
         "exportedAt": utc(now_ms),
-        "note": "A null count is unknown. unknownEvents counts requests that did not report it.",
+        "note": "A null count is unknown. unknownEvents counts requests that did not report it. listCost is an estimate at published API list prices, not a bill. It is null for models that ran on this computer.",
         "usage": view,
     }))
     .map_err(|_| ServiceError::Storage)

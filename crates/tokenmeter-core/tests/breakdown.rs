@@ -1,4 +1,5 @@
 //! Synthetic events grouped by model and time.
+use tokenmeter_core::pricing::ListCost;
 use tokenmeter_core::storage::{
     Coverage, Provider, ScopeKind, SourceKind, SourceRegistration, Store, StoreError,
 };
@@ -82,6 +83,14 @@ fn events_group_by_model_and_half_open_bucket_and_undated_events_stay_visible() 
             (Some(1), name(), 4),
         ]
     );
+    // No price is known for an invented model, so nothing is priced as zero.
+    let costs: Vec<_> = db
+        .usage_breakdown(scope, host, &[100, 200, 300])
+        .unwrap()
+        .into_iter()
+        .map(|g| g.list_cost.unwrap())
+        .collect();
+    assert!(costs.iter().all(|c| c.priced == 0 && c.unpriced > 0));
     let other = db.usage_breakdown(Uuid::from_u128(8), host, &[0, 900]);
     assert_eq!(other.unwrap(), []);
     let long: Vec<i64> = (0..=MAX_BUCKETS as i64 + 1).collect();
@@ -91,4 +100,132 @@ fn events_group_by_model_and_half_open_bucket_and_undated_events_stay_visible() 
             Err(StoreError::Invalid)
         );
     }
+}
+
+#[test]
+fn each_request_is_priced_alone_and_only_when_it_counts() {
+    let host = Uuid::from_u128(3);
+    let mut db = Store::in_memory().unwrap();
+    let mut fill = |n: u128, provider, name: &str, semantics, events: &[ReportedUsage]| {
+        let (source, scope) = (Uuid::from_u128(10 + n), Uuid::from_u128(20 + n));
+        let local = provider == Provider::Ollama;
+        db.register_source(&SourceRegistration {
+            id: source,
+            scope,
+            host,
+            provider,
+            scope_kind: match local {
+                true => ScopeKind::LocalRuntime,
+                false => ScopeKind::UnknownIsolated,
+            },
+            kind: match local {
+                true => SourceKind::Gateway,
+                false => SourceKind::Log,
+            },
+            coverage: Coverage::RequestEvents,
+            consented_at_ms: 0,
+            adapter_version: 1,
+        })
+        .unwrap();
+        let label = RegistryLabel::new(name).unwrap();
+        let model = db.register_model(provider, &label, None, None).unwrap();
+        let observations = (1_u8..)
+            .zip(events)
+            .map(|(id, reported)| UsageObservation {
+                identity: SourceIdentity::Native([id; 32]),
+                logical_alias: None,
+                coverage: Overlap::Authoritative,
+                kind: EventKind::Request,
+                outcome: Outcome::Complete,
+                record_end_offset: i64::from(id),
+                model: Some(model),
+                project: None,
+                event_at_ms: Some(150),
+                observed_at_ms: 1,
+                reported: *reported,
+                semantics,
+                durations: Default::default(),
+            })
+            .collect();
+        db.ingest(&IngestBatch {
+            source,
+            stream: [9; 32],
+            expected_version: 0,
+            next: StreamCheckpoint {
+                committed_offset: 100,
+                parser_version: 1,
+                ..Default::default()
+            },
+            committed_at_ms: 1,
+            observations,
+        })
+        .unwrap();
+        let groups = db.usage_breakdown(scope, host, &[100, 200]).unwrap();
+        assert_eq!(groups.len(), 1);
+        groups[0].list_cost.clone()
+    };
+    let claude = |input, output, total| ReportedUsage {
+        input: Some(input),
+        output,
+        cache_read: Some(10_000),
+        cache_write: Some(3_000),
+        cache_write_5m: Some(1_000),
+        cache_write_1h: Some(2_000),
+        total,
+        ..Default::default()
+    };
+    // Two requests under the size limit, together over it. One without an output
+    // count, and one whose own total contradicts its parts.
+    let events = [
+        claude(80_000, Some(1_000), None),
+        claude(80_000, Some(1_000), None),
+        claude(80_000, None, None),
+        claude(80_000, Some(1_000), Some(1)),
+    ];
+    let cost = fill(
+        1,
+        Provider::ClaudeCode,
+        "claude-haiku-5-5",
+        UsageSemantics::ClaudeV1,
+        &events,
+    );
+    let each = 80_000 * 100 + 10_000 * 10 + 1_000 * 125 + 2_000 * 200 + 1_000 * 500;
+    assert_eq!(
+        cost,
+        Some(ListCost {
+            nano_usd: 2 * each,
+            priced: 2,
+            at_least: 0,
+            unpriced: 1,
+        })
+    );
+    let codex = ReportedUsage {
+        input: Some(1_000),
+        cache_read: Some(100),
+        output: Some(10),
+        ..Default::default()
+    };
+    let cost = fill(
+        2,
+        Provider::Codex,
+        "gpt-6.2-sol",
+        UsageSemantics::CodexV1,
+        &[codex],
+    );
+    let expected = ListCost {
+        nano_usd: 900 * 2_000 + 100 * 100 + 10 * 10_000,
+        priced: 1,
+        at_least: 1,
+        unpriced: 0,
+    };
+    assert_eq!(cost, Some(expected));
+    // A model on this computer has no API price, whatever its name.
+    let local = fill(
+        3,
+        Provider::Ollama,
+        "gpt-6.2-sol",
+        UsageSemantics::OllamaV1,
+        &[codex],
+    );
+    assert_eq!(local, None);
 }

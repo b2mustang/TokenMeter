@@ -1,4 +1,4 @@
-import type { Problem, SourceName, Total } from './desktop';
+import type { ListCost, Problem, SourceName, Total } from './desktop';
 
 export const sourceLabels: Record<SourceName, string> = {
   claudeHistory: 'Claude Code',
@@ -9,6 +9,8 @@ export const sourceLabels: Record<SourceName, string> = {
   lmStudio: 'LM Studio',
   telemetry: 'Power sensors',
 };
+
+export const sensorLabels: Record<string, string> = { gpu: 'Graphics energy', cpu: 'Processor energy' };
 
 export const problemText: Record<Problem, string> = {
   profile: 'TokenMeter cannot read its settings, or they do not match its database. Nothing was changed. Restore both files from the same backup to continue.',
@@ -30,7 +32,8 @@ export function dayBoundaries(days: number, now = new Date()): number[] {
     new Date(now.getFullYear(), now.getMonth(), now.getDate() - days + 1 + index).getTime());
 }
 
-export const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+export const day = (ms: number, withYear = false) =>
+  new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(withYear && { year: 'numeric' }) });
 export const moment = (ms: number) => new Date(ms).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 export const exact = (value: bigint | number) => value.toLocaleString();
 export const compact = (value: bigint | number) =>
@@ -67,6 +70,27 @@ export function money(micros: bigint, currency: string): string {
   const value = Number(micros) / 1e6;
   const small = value > 0 && value < 0.01;
   return new Intl.NumberFormat(undefined, { style: 'currency', currency, ...(small && { maximumSignificantDigits: 2 }) }).format(value);
+}
+
+/** The exact amount behind a plain decimal, which the service has checked. */
+export function parseMicros(price: string): bigint {
+  const [units, fraction = ''] = price.split('.');
+  return BigInt(units + fraction.slice(0, 6).padEnd(6, '0'));
+}
+
+/** Null when nothing in the list has API prices at all. */
+export function addCosts(costs: ListCost[]): ListCost {
+  return costs.reduce((sum, next) => sum === null || next === null ? sum ?? next : {
+    nanoUsd: next.nanoUsd === null ? sum.nanoUsd : (sum.nanoUsd ?? 0n) + next.nanoUsd,
+    priced: sum.priced + next.priced, atLeast: sum.atLeast + next.atLeast, unpriced: sum.unpriced + next.unpriced,
+  }, null);
+}
+
+/** Null when no request has a known price. That is not the same as free. */
+export function listPrice(cost: ListCost): string | null {
+  if (cost?.nanoUsd == null) return null;
+  const amount = money((cost.nanoUsd + 500n) / 1000n, 'USD');
+  return cost.atLeast > 0 ? `at least ${amount}` : amount;
 }
 
 /** Known values add up. Unknown ones are counted and never become zero. */
