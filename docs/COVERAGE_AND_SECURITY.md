@@ -23,7 +23,7 @@ Status on 2026-12-30 for the current state of `main`. This is a working review b
 | Credential store | Live, one synthetic entry | Not tested | Live, one synthetic entry | Linux Secret Service, locked and unlocked |
 | Tray menu | Created; look not checked | No, [by design](SERVICE_VALIDATION.md#background-tray-and-alerts) | Build only | A person has to look at it |
 | Notifications | Accepted by Windows; not seen | Build only | Build only | A person has to look at them |
-| Window | Live, with every source off and with synthetic sources | Build only | Build only | Use by a person, also with a keyboard and a screen reader |
+| Window | Live, with every source off and with synthetic sources | Build only | Build only | Use by a person, also with a screen reader. [Keyboard and contrast](SERVICE_VALIDATION.md#accessibility) were checked with synthetic data |
 | Installer | Built and inspected in CI | Built and inspected in CI | Built and inspected in CI | Installing, updating and removing the current version |
 
 CI uses Windows Server 2025, Ubuntu 22.04 and macOS 15. Other versions have not been tried. The macOS package asks for macOS 11 or newer. The Windows installer does not install the WebView2 runtime. Windows 11 includes it, and on an older Windows it may be missing.

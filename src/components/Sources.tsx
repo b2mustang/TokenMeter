@@ -29,10 +29,10 @@ const sensorLabels: Record<string, string> = {
   cpu_package: 'Processor',
 };
 
-function Field({ label, value }: { label: string; value: string }) {
+function Field({ label, value, focus }: { label: string; value: string; focus?: boolean }) {
   const [copied, setCopied] = useState(false);
   return <div className="field">
-    <label>{label}<input readOnly value={value} onFocus={event => event.currentTarget.select()} /></label>
+    <label>{label}<input readOnly autoFocus={focus} value={value} onFocus={event => event.currentTarget.select()} /></label>
     {navigator.clipboard && <button type="button" className="quiet" onClick={() => {
       navigator.clipboard.writeText(value).then(() => setCopied(true), () => setCopied(false));
     }}>{copied ? 'Copied' : 'Copy'}</button>}
@@ -56,6 +56,8 @@ function gaps(source: SourceView): string[] {
 
 function Source({ source, act }: { source: SourceView; act: (work: () => Promise<unknown>) => Promise<void> }) {
   const [token, setToken] = useState<string | null>(null);
+  // After the question is gone, the focus returns to the button that asked it.
+  const [asked, setAsked] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const on = source.state !== 'off';
   const [icon, label] = states[source.state];
@@ -71,7 +73,7 @@ function Source({ source, act }: { source: SourceView; act: (work: () => Promise
     {on && source.gateway && <div className="setup">
       <p>In your client, use this address in place of <code>{source.gateway.runtime}</code>, and send the access token as a bearer token or API key.</p>
       <Field label="Gateway address" value={source.gateway.address} />
-      {token ? <Field label="Access token" value={token} /> : <button type="button" className="quiet" onClick={() => act(async () => setToken(await getGatewayToken(source.name)))}>Show access token</button>}
+      {token ? <Field label="Access token" value={token} focus /> : <button type="button" className="quiet" onClick={() => act(async () => setToken(await getGatewayToken(source.name)))}>Show access token</button>}
     </div>}
     {on && source.quota && <div className="setup">
       {source.quota.command ? <>
@@ -96,14 +98,17 @@ function Source({ source, act }: { source: SourceView; act: (work: () => Promise
         setToken(null);
         void act(() => setSourceEnabled(source.name, !on));
       }}>{on ? 'Turn off' : 'Turn on'}</button>
-      {!source.name.endsWith('Quota') && (confirming ? <span className="confirm" role="group" aria-label={`Delete ${name} history`}>
-        <span>Delete everything recorded from this source? This cannot be undone. {source.name.endsWith('History') && 'The tool’s own logs stay, and TokenMeter does not read the same entries again.'}</span>
+      {!source.name.endsWith('Quota') && (confirming ? <span className="confirm" role="group" aria-label={`Delete history of ${name}`}>
+        <span id={`delete-${source.name}`}>Delete everything recorded from this source? This cannot be undone. {source.name.endsWith('History') && 'The tool’s own logs stay, and TokenMeter does not read the same entries again.'}</span>
         <button type="button" className="danger" onClick={() => {
           setConfirming(false);
           void act(() => deleteHistory(source.name));
         }}>Delete history</button>
-        <button type="button" className="quiet" onClick={() => setConfirming(false)}>Keep it</button>
-      </span> : <button type="button" className="quiet" aria-label={`Delete ${name} history`} onClick={() => setConfirming(true)}>Delete history…</button>)}
+        <button type="button" className="quiet" autoFocus aria-describedby={`delete-${source.name}`} onClick={() => setConfirming(false)}>Keep it</button>
+      </span> : <button type="button" className="quiet" autoFocus={asked} aria-label={`Delete history of ${name}`} onClick={() => {
+        setAsked(true);
+        setConfirming(true);
+      }}>Delete history…</button>)}
     </div>
   </li>;
 }

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { setPreferences, type EnergyAssumption, type Preferences } from '../lib/desktop';
 import { range } from '../lib/format';
 
@@ -17,6 +17,7 @@ export function CloudEnergy({ preferences, models, act }: {
   preferences: Preferences; models: string[]; act: (work: () => Promise<unknown>) => Promise<void>;
 }) {
   const [form, setForm] = useState(empty);
+  const heading = useRef<HTMLHeadingElement>(null);
   const { energyAssumptions: list } = preferences;
   const save = (next: EnergyAssumption[]) => setPreferences({ ...preferences, energyAssumptions: next });
   const field = (name: keyof typeof empty) => ({
@@ -37,15 +38,20 @@ export function CloudEnergy({ preferences, models, act }: {
     });
   }
 
+  const remove = (entry: EnergyAssumption) => act(async () => {
+    await save(list.filter(other => other !== entry));
+    heading.current?.focus();
+  });
+
   return <section className="card" aria-labelledby="cloud-energy">
-    <h2 id="cloud-energy">Cloud energy assumption</h2>
+    <h2 id="cloud-energy" ref={heading} tabIndex={-1}>Cloud energy assumption</h2>
     <p>TokenMeter includes no energy figures for cloud models, because nobody outside the provider can measure them. If you have an estimate that you trust, enter it here as a range in watt-hours per 1,000 tokens. The result is always marked as your assumption.</p>
     {list.length > 0 ? <ul className="amounts">{list.map(a => <li key={a.model ?? ''}>
       <span><strong>{a.model ?? 'All other cloud models'}</strong> {describe(a)}<small>From: {a.source}</small></span>
-      <button type="button" className="quiet" aria-label={`Remove the assumption for ${a.model ?? 'all other cloud models'}`} onClick={() => void act(() => save(list.filter(other => other !== a)))}>Remove</button>
+      <button type="button" className="quiet" aria-label={`Remove the assumption for ${a.model ?? 'all other cloud models'}`} onClick={() => void remove(a)}>Remove</button>
     </li>)}</ul> : <p>No assumption entered.</p>}
     <form onSubmit={add}>
-      <label>Model<input list="cloud-models" placeholder="All other cloud models" {...field('model')} /><small>Leave empty for all models without their own entry.</small></label>
+      <label>Model<input list="cloud-models" placeholder="All other models" {...field('model')} /><small>Leave empty for all models without their own entry.</small></label>
       <datalist id="cloud-models">{models.map(model => <option key={model} value={model} />)}</datalist>
       <label>Output, low<input required {...amount} placeholder="Wh per 1,000" {...field('outputLow')} /></label>
       <label>Output, high<input required {...amount} placeholder="Wh per 1,000" {...field('outputHigh')} /></label>

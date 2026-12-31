@@ -54,7 +54,7 @@ function Editor({ series, current, act }: { series: Rate['series']; current?: Ra
 export function Rates({ rates, act }: { rates: Rate[]; act: (work: () => Promise<unknown>) => Promise<void> }) {
   const current = (series: Rate['series']) => rates.find(r => r.series === series);
   return <>
-    {(['local', 'cloud'] as const).map(series => <Editor key={`${series}${current(series)?.fromMs}`} series={series} current={current(series)} act={act} />)}
+    {(['local', 'cloud'] as const).map(series => <Editor key={series} series={series} current={current(series)} act={act} />)}
     <p className="note">A new rate applies from its start. Earlier energy keeps the rate that was valid then.</p>
   </>;
 }

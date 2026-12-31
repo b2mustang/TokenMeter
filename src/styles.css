@@ -3,6 +3,8 @@
   --page: #142925;
   --surface: #19302b;
   --line: #466059;
+  /* The edge of a field, which has to be seen to find it. */
+  --field: #678a80;
   --grid: #2c4741;
   --ink: #eff6f0;
   --ink-soft: #c6d7cf;
@@ -119,7 +121,7 @@ th:first-child { text-align: left; padding-left: 0; }
 .confirm { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; color: var(--ink-soft); font-size: .9rem; }
 .confirm > span { flex-basis: 100%; }
 label { display: grid; gap: .3rem; color: var(--ink-soft); font-size: .85rem; }
-input, select { width: 100%; padding: .4rem .6rem; border: 1px solid var(--line); background: var(--page); color: var(--ink); }
+input, select { width: 100%; padding: .4rem .6rem; border: 1px solid var(--field); background: var(--page); color: var(--ink); }
 label.check { display: flex; align-items: center; gap: .6rem; margin-top: .75rem; color: var(--ink); font-size: 1rem; }
 label.check input { width: 1.2rem; min-height: 1.2rem; height: 1.2rem; flex: none; accent-color: var(--accent); }
 .field select { max-width: 14rem; }
@@ -129,3 +131,9 @@ input::placeholder { color: #8ba39a; }
 .field input[readonly] { font-family: ui-monospace, Consolas, monospace; font-size: .85rem; }
 form { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); align-items: start; gap: .9rem; margin-top: 1rem; }
 form button { align-self: start; margin-top: 1.45rem; }
+
+/* High contrast themes replace backgrounds. These carry a meaning. */
+@media (forced-colors: active) {
+  .mark i, .swatch, .key, meter { forced-color-adjust: none; }
+  button.tab[aria-current], button.tab[aria-pressed="true"] { border: 2px solid Highlight; }
+}

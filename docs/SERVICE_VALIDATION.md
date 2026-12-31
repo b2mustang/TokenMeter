@@ -59,6 +59,12 @@ The overview shows tokens and requests for the last 7, 30 or 90 local days, by d
 
 The cloud rate prices only the energy that the user assumes for cloud models. It never changes local results.
 
+### Accessibility
+
+On 2026-12-30 the window was checked with synthetic data in Chromium. The checker axe-core 4.14.1 reported nothing in any view, also at a width of 390 pixels, with both charts as tables and with the question before a deletion. It ran outside the project and is not a dependency. With real key presses, the focus order follows the page, the focus is never lost when a control disappears, and the question before a deletion starts on the answer that keeps the history. Field borders have a contrast of at least 3.6 to 1. With an emulated high contrast theme, the chosen view, the legend and the allowance bars stay visible.
+
+An automated checker finds only a part of all problems. Nobody has used the window with a screen reader, and WebKit on Linux and macOS was not checked.
+
 ## Costs
 
 The overview shows four figures next to each other and never adds them:
@@ -90,6 +96,6 @@ A first import runs in batches in the background, and a call from the window goe
 
 CI also writes, replaces and deletes one synthetic entry in the real credential store on Windows and macOS. The Linux Secret Service has not been tested, because the runner has none. No real log folder has been read by this service.
 
-Two tests drive the commands through the real permission system. They show that each command is refused for another window and for a remote page, and that unknown sources and values are rejected. Thirty-two tests drive the window with synthetic replies. On Windows, a development build was started with every source off: the first screen appeared, an unknown source was refused, no database was created and the window closed normally. That run used no real source.
+Two tests drive the commands through the real permission system. They show that each command is refused for another window and for a remote page, and that unknown sources and values are rejected. Thirty-three tests drive the window with synthetic replies. On Windows, a development build was started with every source off: the first screen appeared, an unknown source was refused, no database was created and the window closed normally. That run used no real source.
 
 A second Windows build with its own name, a key store in memory and a synthetic Codex was driven through the background functions on 2026-12-30. Windows accepted a test notification and one alert. The window was hidden after closing, and the hidden application used 0.1 to 0.3 seconds of processor time in 15 seconds, including the web view. A second start ended by itself within half a second and brought the first window to the front. With the setting off, closing ended the application. Whether a notification appears on screen, how the tray menu looks and everything on macOS and Linux still need a person to check them.

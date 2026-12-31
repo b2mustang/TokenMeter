@@ -137,7 +137,7 @@ export function Overview({ overview, usage, energy, filter, subscriptions, onSou
     /> : <section className="card empty"><p>No requests{filter && ` for ${filterLabel(filter)}`} were recorded between {day(usage.boundaries[0])} and today.</p></section>}
     {models.length > 0 && <section className="card" aria-labelledby="models-heading">
       <h2 id="models-heading">Tokens by model</h2>
-      <div className="scroll"><table>
+      <div className="scroll" role="group" aria-labelledby="models-heading" tabIndex={0}><table>
         <thead><tr>{['Model', 'Requests', 'Input', 'Cache read', 'Cache write', 'Output', 'Reasoning', 'Total', 'At API prices'].map(h => <th scope="col" key={h}>{h}</th>)}</tr></thead>
         <tbody>{models.map(({ rows, total, cost, requests }) => <tr key={`${rows[0].source}/${rows[0].model}`}>
           <th scope="row">{rows[0].model ?? 'Unknown model'}<small>{sourceLabels[rows[0].source]}</small></th>

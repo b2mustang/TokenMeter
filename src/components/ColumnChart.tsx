@@ -84,14 +84,14 @@ export function ColumnChart({ title, boundaries, series, value, format, formatAx
     <section className="card" aria-labelledby={heading}>
       <div className="card-head">
         <h2 id={heading}>{title}</h2>
-        <button type="button" className="quiet" aria-pressed={table} onClick={() => setTable(!table)}>
+        <button type="button" className="quiet" onClick={() => setTable(!table)}>
           {table ? 'Show chart' : 'Show table'}
         </button>
       </div>
       {series.length > 1 && !table && <ul className="legend">
         {series.map(s => <li key={s.key}><i className={`swatch ${s.tone}`} aria-hidden="true" />{s.label}</li>)}
       </ul>}
-      {table ? <div className="scroll"><table>
+      {table ? <div className="scroll" role="group" aria-labelledby={heading} tabIndex={0}><table>
         <thead><tr><th scope="col">Day</th>{series.map(s => <th scope="col" key={s.key}>{s.label}</th>)}{series.length > 1 && <th scope="col">Total</th>}</tr></thead>
         <tbody>{buckets.map((bucket, index) => bucket.total !== null && <tr key={boundaries[index]}>
           <th scope="row">{day(boundaries[index])}</th>

@@ -26,7 +26,13 @@ function service(replies: Replies = {}) {
   };
   vi.mocked(invoke).mockImplementation(async (command, input) => (all[command] ?? (() => null))(input as Arguments));
 }
-const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
+/** A keyboard user is on the button that they press. */
+const click = (name: string | RegExp) => {
+  const button = screen.getByRole('button', { name });
+  button.focus();
+  fireEvent.click(button);
+};
+const focused = () => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent;
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -213,7 +219,7 @@ describe('overview', () => {
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'Sources' }));
     expect(screen.getByText(/Sign in to Codex with a ChatGPT account/)).toBeDefined();
-    expect(screen.queryByRole('button', { name: 'Delete Codex allowance history' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Delete history of Codex allowance' })).toBeNull();
     click('Overview');
     expect(screen.queryByRole('heading', { name: 'Codex allowance' })).toBeNull();
   });
@@ -299,13 +305,17 @@ describe('sources and rates', () => {
     expect(screen.getByText(/Importing, 12 files left/)).toBeDefined();
     expect(calls('get_gateway_token')).toEqual([]);
     click('Show access token');
-    expect(await screen.findByDisplayValue('synthetic-token')).toBeDefined();
-    click('Delete Codex history');
+    expect(await screen.findByDisplayValue('synthetic-token')).toBe(document.activeElement);
+    click('Delete history of Codex');
     expect(calls('delete_history')).toEqual([]);
+    // The focus starts on the harmless answer and never gets lost.
+    expect(focused()).toBe('Keep it');
     click('Keep it');
-    click('Delete Codex history');
+    expect(focused()).toBe('Delete history of Codex');
+    click('Delete history of Codex');
     click('Delete history');
     await waitFor(() => expect(calls('delete_history')).toEqual([{ source: 'codexHistory' }]));
+    expect(focused()).toBe('Delete history of Codex');
   });
 
   it('edits local and cloud rates separately and explains a refused rate', async () => {
@@ -321,6 +331,26 @@ describe('sources and rates', () => {
     fireEvent.submit(cloud.querySelector('form')!);
     await screen.findByText(/start must be later/i);
     expect(calls('set_rate')).toEqual([{ rate: { series: 'cloud', currency: 'EUR', pricePerKwh: '0.08', taxes: 'unknown', fromMs: null } }]);
+  });
+
+  it('keeps the focus and the choices of a saved rate', async () => {
+    let rates = synthetic.rates;
+    service({
+      get_rates: () => rates,
+      set_rate: () => { rates = rates.map(rate => ({ ...rate, fromMs: rate.fromMs + 1_000 })); return null; },
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Rates' }));
+    const card = within(screen.getByRole('region', { name: 'Local electricity rate' }));
+    const price = card.getByLabelText('Price per kWh') as HTMLInputElement;
+    fireEvent.change(price, { target: { value: '0.20' } });
+    const save = card.getByRole('button', { name: 'Save rate' });
+    save.focus();
+    fireEvent.submit(save.closest('form')!);
+    await waitFor(() => expect(price.value).toBe(''));
+    await waitFor(() => expect(calls('get_rates').length).toBeGreaterThan(1));
+    expect(save.isConnected && document.activeElement === save).toBe(true);
+    expect((card.getByLabelText('Currency') as HTMLInputElement).value).toBe('USD');
   });
 });
 
@@ -342,6 +372,7 @@ describe('subscriptions', () => {
     await screen.findByText('Plan B');
     click('Remove Synthetic plan');
     await waitFor(() => expect(screen.queryByText('Synthetic plan')).toBeNull());
+    expect(focused()).toBe('Subscriptions');
     expect(stored).toEqual({
       ...synthetic.preferences, runInBackground: true, alertPercent: 80,
       subscriptions: [{ name: 'Plan B', currency: 'EUR', pricePerMonth: '9.99' }],
@@ -379,6 +410,7 @@ describe('cloud energy', () => {
     expect(card.textContent).toContain('0.3 to 10 Wh per 1,000 output tokens, 0.1 Wh per 1,000 input tokens');
     click('Remove the assumption for all other cloud models');
     await waitFor(() => expect(stored.energyAssumptions.length).toBe(1));
+    await waitFor(() => expect(focused()).toBe('Cloud energy assumption'));
     expect(stored.subscriptions).toEqual(synthetic.preferences.subscriptions);
   });
 });

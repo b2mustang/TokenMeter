@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { setPreferences, type Preferences } from '../lib/desktop';
 import { money, parseMicros } from '../lib/format';
 
@@ -6,6 +6,7 @@ export function Subscriptions({ preferences, act }: { preferences: Preferences; 
   const [name, setName] = useState('');
   const [price, setPrice] = useState('');
   const [currency, setCurrency] = useState(preferences.subscriptions.at(0)?.currency ?? '');
+  const heading = useRef<HTMLHeadingElement>(null);
   const { subscriptions } = preferences;
   const save = (next: Preferences['subscriptions']) => setPreferences({ ...preferences, subscriptions: next });
 
@@ -20,12 +21,17 @@ export function Subscriptions({ preferences, act }: { preferences: Preferences; 
     });
   }
 
+  const remove = (index: number) => act(async () => {
+    await save(subscriptions.filter((_, other) => other !== index));
+    heading.current?.focus();
+  });
+
   return <section className="card" aria-labelledby="subscriptions">
-    <h2 id="subscriptions">Subscriptions</h2>
+    <h2 id="subscriptions" ref={heading} tabIndex={-1}>Subscriptions</h2>
     <p>What you pay for plans such as Claude or ChatGPT. TokenMeter cannot see your bill, so it shows the amounts that you enter here and never mixes them with an estimate.</p>
     {subscriptions.length > 0 ? <ul className="amounts">{subscriptions.map((s, index) => <li key={index}>
       <span><strong>{s.name}</strong> {money(parseMicros(s.pricePerMonth), s.currency)} per month</span>
-      <button type="button" className="quiet" aria-label={`Remove ${s.name}`} onClick={() => void act(() => save(subscriptions.filter((_, other) => other !== index)))}>Remove</button>
+      <button type="button" className="quiet" aria-label={`Remove ${s.name}`} onClick={() => void remove(index)}>Remove</button>
     </li>)}</ul> : <p>No subscription entered.</p>}
     <form onSubmit={add}>
       <label>Name<input required maxLength={40} pattern=".*\S.*" title="A name of up to 40 characters" placeholder="Claude Max" value={name} onChange={e => setName(e.target.value)} /></label>
