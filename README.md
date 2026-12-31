@@ -10,6 +10,8 @@ Status: in development, with no release yet. The desktop can count tokens from C
 - Initial providers: Claude Code, OpenAI Codex, Ollama and LM Studio.
 - No subscriptions or advertising planned; mobile and cloud sync deferred.
 
+The [user guide](docs/USER_GUIDE.md) explains how to set it up.
+
 Read [requirements](docs/PRD.md), [architecture](docs/ARCHITECTURE.md), [energy methodology](docs/ENERGY_METHODOLOGY.md), [test plan](docs/TEST_PLAN.md), [coverage, security and licenses](docs/COVERAGE_AND_SECURITY.md), [roadmap](ROADMAP.md) and [first sprint](docs/BACKLOG.md).
 
 License decision pending; do not incorporate third-party code without reviewing its license and retaining applicable notices.
