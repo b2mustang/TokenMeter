@@ -439,6 +439,43 @@ async fn oversized_and_undeliverable_requests_are_not_recorded() {
 }
 
 #[tokio::test]
+async fn a_refused_client_learns_why_even_while_it_is_still_sending() {
+    let runtime = runtime(vec![]).await;
+    let rig = gateway(Provider::Ollama, runtime.address).await;
+    let closed = {
+        let unused = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        unused.local_addr().unwrap()
+    };
+    let unreachable = gateway(Provider::Ollama, closed).await;
+    // Far more than the socket buffers hold.
+    let body = "x".repeat(8 << 20);
+    let wrong = "Authorization: Bearer wrong\r\n".to_owned();
+    for (rig, credential, status, times) in [
+        (&rig, wrong, "401", 5),
+        (&unreachable, unreachable.bearer(), "502", 1),
+    ] {
+        for _ in 0..times {
+            let mut stream = TcpStream::connect(rig.gateway.address()).await.unwrap();
+            let head = format!(
+                "POST /api/chat HTTP/1.1\r\nhost: x\r\n{credential}content-length: {}\r\n\r\n",
+                body.len()
+            );
+            stream.write_all(head.as_bytes()).await.unwrap();
+            stream.write_all(body.as_bytes()).await.unwrap();
+            let mut reply = String::new();
+            stream.read_to_string(&mut reply).await.unwrap();
+            assert!(reply.starts_with(&format!("HTTP/1.1 {status}")), "{reply}");
+        }
+    }
+    // This client sends nothing until it is allowed to, so it is told at once.
+    let start = std::time::Instant::now();
+    let asks_first =
+        "POST /api/chat HTTP/1.1\r\nhost: x\r\nexpect: 100-continue\r\ncontent-length: 9\r\n\r\n";
+    assert!(rig.send(asks_first).await.starts_with("HTTP/1.1 401"));
+    assert!(start.elapsed() < Duration::from_secs(1));
+}
+
+#[tokio::test]
 async fn a_full_queue_drops_the_observation_and_not_the_response() {
     let runtime = runtime(vec![response("application/json", FINAL)]).await;
     let rig = gateway(Provider::Ollama, runtime.address).await;

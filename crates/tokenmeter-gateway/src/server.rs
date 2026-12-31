@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::{Context, Poll, ready};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use http_body_util::{Either, Full, LengthLimitError, Limited};
+use http_body_util::{BodyExt, Either, Full, LengthLimitError, Limited};
 use hyper::body::{Body, Bytes, Frame, Incoming, SizeHint};
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::http::uri::PathAndQuery;
@@ -29,6 +29,7 @@ pub const MAX_REQUEST_BYTES: usize = 64 << 20;
 const MAX_CONNECTIONS: usize = 64;
 const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const DISCARD_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// A random secret that a client presents to use the gateway. Its `Debug` form
 /// is redacted. The caller decides where to keep it.
@@ -367,6 +368,23 @@ fn reply(status: StatusCode, message: &'static str) -> Outgoing {
     response
 }
 
+/// Answer without forwarding. The rest of the request is read and discarded
+/// first: closing a connection with unread data resets it, and the client could
+/// lose the reply that explains the refusal.
+async fn refuse(
+    status: StatusCode,
+    message: &'static str,
+    headers: &HeaderMap,
+    mut body: Incoming,
+) -> Outgoing {
+    // A client that asks before it sends its body is waiting for this answer.
+    if !headers.contains_key(header::EXPECT) {
+        let discard = async { while let Some(Ok(_)) = body.frame().await {} };
+        let _ = tokio::time::timeout(DISCARD_TIMEOUT, discard).await;
+    }
+    reply(status, message)
+}
+
 /// Remove headers that describe one connection rather than the message.
 fn strip_connection_headers(headers: &mut HeaderMap) {
     let named: Vec<HeaderName> = headers
@@ -444,31 +462,31 @@ async fn handle(request: Request<Incoming>, shared: Arc<Shared>) -> Outgoing {
     let (mut parts, body) = request.into_parts();
     // Only a plain path is meaningful here. An absolute URL asks for a proxy.
     if parts.uri.authority().is_some() || !parts.uri.path().starts_with('/') {
-        return reply(StatusCode::BAD_REQUEST, r#"{"error":"invalid request"}"#);
+        const INVALID: &str = r#"{"error":"invalid request"}"#;
+        return refuse(StatusCode::BAD_REQUEST, INVALID, &parts.headers, body).await;
     }
     let Some(target) = authorize(&shared.token, &parts.uri, &mut parts.headers) else {
         count(&shared.counters.refused);
-        return reply(
-            StatusCode::UNAUTHORIZED,
-            r#"{"error":"missing or invalid gateway token"}"#,
-        );
+        const TOKEN: &str = r#"{"error":"missing or invalid gateway token"}"#;
+        return refuse(StatusCode::UNAUTHORIZED, TOKEN, &parts.headers, body).await;
     };
     const TOO_LARGE: &str = r#"{"error":"request is too large for the gateway"}"#;
     if body.size_hint().lower() > MAX_REQUEST_BYTES as u64 {
-        return reply(StatusCode::PAYLOAD_TOO_LARGE, TOO_LARGE);
+        let status = StatusCode::PAYLOAD_TOO_LARGE;
+        return refuse(status, TOO_LARGE, &parts.headers, body).await;
     }
     const UNREACHABLE: &str = r#"{"error":"local runtime is not reachable"}"#;
     let connected = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(shared.upstream));
     let Ok(Ok(stream)) = connected.await else {
         count(&shared.counters.unreachable);
-        return reply(StatusCode::BAD_GATEWAY, UNREACHABLE);
+        return refuse(StatusCode::BAD_GATEWAY, UNREACHABLE, &parts.headers, body).await;
     };
     let _ = stream.set_nodelay(true);
     let Ok((mut sender, connection)) =
         hyper::client::conn::http1::handshake(TokioIo::new(stream)).await
     else {
         count(&shared.counters.unreachable);
-        return reply(StatusCode::BAD_GATEWAY, UNREACHABLE);
+        return refuse(StatusCode::BAD_GATEWAY, UNREACHABLE, &parts.headers, body).await;
     };
     // Dropping the request or the response body closes this connection, so the
     // runtime sees the same cancellation it would see without the gateway.

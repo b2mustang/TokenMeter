@@ -99,7 +99,13 @@ fn concurrent_publishers_preserve_separate_atomic_receipts() {
             let barrier = &barrier;
             scope.spawn(move || {
                 barrier.wait();
-                writer.publish(&report(), 1).unwrap();
+                // A callback gives up quickly when a slow disk keeps the others
+                // waiting. It must then have stored nothing.
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+                while let Err(error) = writer.publish(&report(), 1) {
+                    assert_eq!(error, MailboxError::Busy);
+                    assert!(std::time::Instant::now() < deadline);
+                }
             });
         }
     });
