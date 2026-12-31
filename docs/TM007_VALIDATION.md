@@ -44,7 +44,7 @@ The user can let TokenMeter ask the installed Codex for its current limits. This
 - Codex uses its own sign-in. TokenMeter does not read it. The reply also names the account, plan and credits; these fields are not parsed. Error texts and the server's error output are not read.
 - Each window keeps its limit name, percentage, length and reset time. Codex reports the reset in Unix seconds. A reply with a value outside the documented form is rejected as a whole.
 - Readings stay in memory. They are out of date after 15 minutes or once the window has been reset. If Codex refuses the request, which it does when it is signed out, the earlier reading is dropped, because another account may be active.
-- A reading happens about every 5 minutes, and less often after failures, up to once an hour. These values are provisional.
+- A reading happens about every 5 minutes, and less often after failures, up to once an hour. Time that the computer sleeps counts too, so an overdue reading happens right after waking. These values are provisional.
 - The program is looked up in the absolute folders of `PATH`, in `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin` on macOS and Linux, and in `%LOCALAPPDATA%\OpenAI\Codex\bin` on Windows. The Windows folder was found on one computer and is not documented.
 
 Checked on 2026-12-30 with Codex 0.167.0-alpha.3.2 on Windows x64, signed out and with an empty settings folder: the generated schema has the fields used here, the server answers the request with error -32600, and it ends when its input closes. The ignored test `the_installed_codex_understands_the_request` repeats this. No real account has been read, so the numbers have not been compared with the limits that Codex shows.

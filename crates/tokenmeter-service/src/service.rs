@@ -607,9 +607,19 @@ struct LimitsReading {
 
 struct LimitsSchedule {
     reading: Option<LimitsReading>,
-    started: Option<Instant>,
+    /// In UTC, because the other clock can stand still while the computer sleeps.
+    started_ms: Option<i64>,
     /// Until the next start.
     wait: Duration,
+}
+
+impl LimitsSchedule {
+    fn due(&self, now_ms: i64) -> bool {
+        // A start in the future means that the clock was set back.
+        self.started_ms.is_none_or(|started| {
+            !(started..started + self.wait.as_millis() as i64).contains(&now_ms)
+        })
+    }
 }
 
 struct Worker {
@@ -813,14 +823,11 @@ impl Worker {
             }
             return;
         }
-        if !wanted
-            || schedule
-                .started
-                .is_some_and(|t| t.elapsed() < schedule.wait)
-        {
+        let now = now_ms();
+        if !wanted || !schedule.due(now) {
             return;
         }
-        schedule.started = Some(Instant::now());
+        schedule.started_ms = Some(now);
         let cancel = Arc::new(AtomicBool::new(false));
         let (config, stop) = (self.config.clone(), cancel.clone());
         schedule.reading = std::thread::Builder::new()
@@ -868,7 +875,7 @@ impl Service {
             telemetry: None,
             limits: LimitsSchedule {
                 reading: None,
-                started: None,
+                started_ms: None,
                 wait: LIMITS_EVERY,
             },
         };
@@ -1487,6 +1494,23 @@ fn parse_micros(price: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn limits_are_read_again_after_a_sleep_or_a_clock_change() {
+        let mut schedule = LimitsSchedule {
+            reading: None,
+            started_ms: None,
+            wait: Duration::from_secs(300),
+        };
+        assert!(schedule.due(0));
+        schedule.started_ms = Some(1_000_000);
+        assert!(!schedule.due(1_000_000));
+        assert!(!schedule.due(1_299_999));
+        assert!(schedule.due(1_300_000));
+        // Eight hours asleep, and a clock that was set back.
+        assert!(schedule.due(29_800_000));
+        assert!(schedule.due(999_999));
+    }
 
     #[test]
     fn a_limit_is_current_only_until_it_ages_or_resets() {
