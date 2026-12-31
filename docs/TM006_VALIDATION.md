@@ -40,7 +40,7 @@ The parser accepts v2.1.80 and later 2.1.x versions. The callback schema has bee
 
 ## Reconcile one selected log
 
-With separate consent for a specific local file, run `tokenmeter-claude reconcile EXACT_VERSION ABSOLUTE_JSONL`. The command checks assistant entries against the exact selected producer version, consumes complete lines in bounded batches, reconciles message revisions, and prints counts and known totals. Unknown input or output remains null when no values are known. The CLI discards its in-memory store and random identifier key at process exit. Use the report's skipped, rejected, conflicted, unresolved-overlap and incomplete-line fields to interpret coverage. The caller of the reusable importer must identify stream rotation and increment its generation. The validation CLI processes one file per invocation.
+With separate consent for a specific local file, run `tokenmeter-claude reconcile EXACT_VERSION ABSOLUTE_JSONL`. The command checks assistant entries against the exact selected producer version, consumes complete lines in bounded batches, reconciles message revisions, and prints counts and known totals. Unknown input or output remains null when no values are known. The CLI discards its in-memory store and random identifier key at process exit. Lines over 1 MiB are passed over unparsed and counted as oversized; an assistant record of that size is missing usage. Use the report's skipped, rejected, oversized, conflicted, unresolved-overlap and incomplete-line fields to interpret coverage. The caller of the reusable importer must identify stream rotation and increment its generation. The validation CLI processes one file per invocation.
 
 ## Acceptance evidence
 

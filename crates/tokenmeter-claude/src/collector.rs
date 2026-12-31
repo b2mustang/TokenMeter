@@ -196,6 +196,7 @@ pub struct Reconciliation {
     observations: usize,
     skipped: usize,
     rejected: usize,
+    oversized: usize,
     partial_line: bool,
     canonical_events: usize,
     included_events: usize,
@@ -227,16 +228,17 @@ pub fn reconcile(version: &str, path: &Path) -> Result<Reconciliation, Error> {
         stream: [0; 32],
         generation: 0,
         identity_key: &key,
-        expected_version: version,
+        expected_version: Some(version),
         received_at_ms: now()?,
     };
-    let (mut lines, mut obs, mut skipped, mut rejected) = (0, 0, 0, 0);
+    let (mut lines, mut obs, mut skipped, mut rejected, mut oversized) = (0, 0, 0, 0, 0);
     let partial_line = loop {
         let batch = import_history(&mut store, &mut file, &request)?;
         lines += batch.complete_lines;
         obs += batch.observations;
         skipped += batch.skipped;
         rejected += batch.rejected;
+        oversized += batch.oversized;
         if !batch.more {
             break batch.partial_line;
         }
@@ -252,6 +254,7 @@ pub fn reconcile(version: &str, path: &Path) -> Result<Reconciliation, Error> {
         observations: obs,
         skipped,
         rejected,
+        oversized,
         partial_line,
         canonical_events: summary.canonical_events,
         included_events: summary.included_events,

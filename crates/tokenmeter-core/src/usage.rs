@@ -228,9 +228,19 @@ pub fn normalize(
             counts.input_total = reported.input;
             counts.cache_read = reported.cache_read;
             check_subset(reported.cache_read, reported.input)?;
+            // Codex reports cache writes as a further part of input. Without the
+            // field, uncached input keeps the meaning it had before writes existed.
+            let written = if semantics == UsageSemantics::CodexV1 {
+                counts.cache_write = reported.cache_write;
+                reported.cache_write.unwrap_or(0)
+            } else {
+                0
+            };
+            let cached = sum(reported.cache_read, Some(written))?;
+            check_subset(cached.or(Some(written)), reported.input)?;
             counts.input_uncached = reported
                 .input
-                .zip(reported.cache_read)
+                .zip(cached)
                 .map(|(total, cached)| total - cached);
             if semantics != UsageSemantics::CodexInputOnlyV1 {
                 counts.output_total = reported.output;

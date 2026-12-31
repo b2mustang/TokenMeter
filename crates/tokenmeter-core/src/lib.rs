@@ -1,6 +1,7 @@
 //! Headless TokenMeter contracts and local metadata storage.
 
 pub mod energy;
+pub mod log_import;
 pub mod quota;
 pub mod storage;
 pub mod usage;

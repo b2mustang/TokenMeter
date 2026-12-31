@@ -2,9 +2,11 @@
 use serde_json::{Value, json};
 use std::io::{Cursor, Read, Seek, SeekFrom};
 use tokenmeter_claude::history::{HistoryError, HistoryImport, import_history};
+use tokenmeter_core::log_import::{MAX_LINE_BYTES, MAX_LINES};
 use tokenmeter_core::storage::{
     Coverage, Provider, ScopeKind, SourceKind, SourceRegistration, Store,
 };
+use tokenmeter_core::usage::RegistryLabel;
 use tokenmeter_core::usage_store::{ModelSelection, TimeSelection, UsageQuery, UsageSummary};
 use uuid::Uuid;
 
@@ -32,7 +34,7 @@ fn request(source: &SourceRegistration) -> HistoryImport<'_> {
         stream: [33; 32],
         generation: 0,
         identity_key: &[4; 32],
-        expected_version: EXPECTED,
+        expected_version: Some(EXPECTED),
         received_at_ms: 5000,
     }
 }
@@ -40,7 +42,7 @@ fn request(source: &SourceRegistration) -> HistoryImport<'_> {
 fn frame(id: &str, output: i64, stop: Option<&str>) -> Value {
     json!({"type":"assistant","version":EXPECTED,"timestamp":"1970-01-01T00:00:04Z",
         "cwd":"PRIVATE-PATH-CANARY", "message":{"id":id,"role":"assistant","stop_reason":stop,
-        "model":"PRIVATE-MODEL-CANARY","content":[{"type":"text","text":"PRIVATE-RESPONSE-CANARY"}],
+        "model":"PRIVATE MODEL CANARY","content":[{"type":"text","text":"PRIVATE-RESPONSE-CANARY"}],
         "usage":{"input_tokens":100,"cache_read_input_tokens":60,"cache_creation_input_tokens":40,
         "cache_creation":{"ephemeral_5m_input_tokens":30,"ephemeral_1h_input_tokens":10},"output_tokens":output}}})
 }
@@ -102,7 +104,7 @@ fn streaming_updates_reconcile_and_only_numeric_metadata_reaches_disk() {
         for marker in [
             "PRIVATE_MESSAGE_ID_CANARY",
             "PRIVATE-RESPONSE-CANARY",
-            "PRIVATE-MODEL-CANARY",
+            "PRIVATE MODEL CANARY",
             "PRIVATE-PATH-CANARY",
             "PRIVATE-PROMPT-CANARY",
             "PRIVATE-TOKEN-CANARY",
@@ -198,18 +200,18 @@ fn invalid_records_are_counted_and_unknown_versions_do_not_advance_the_batch() {
         Err(HistoryError::UnsupportedVersion)
     );
     assert_eq!(db.cursor(source.id, &req.stream).unwrap(), old);
-    req.expected_version = "9.8.8";
+    req.expected_version = Some("9.8.8");
     assert_eq!(
         import_history(&mut db, &mut file, &req),
         Err(HistoryError::CheckpointMismatch)
     );
-    req.expected_version = EXPECTED;
+    req.expected_version = Some(EXPECTED);
     req.identity_key = &[9; 32];
     assert_eq!(
         import_history(&mut db, &mut file, &req),
         Err(HistoryError::CheckpointMismatch)
     );
-    req.expected_version = "latest";
+    req.expected_version = Some("latest");
     assert_eq!(
         import_history(&mut db, &mut file, &req),
         Err(HistoryError::UnsupportedVersion)
@@ -221,21 +223,64 @@ fn local_batches_bound_record_count_and_raw_line_size() {
     let mut db = Store::in_memory().unwrap();
     let source = register(&mut db);
     let req = request(&source);
-    let mut file = lines((0..129).map(|_| json!({"type":"user"})).collect());
+    let mut file = lines((0..=MAX_LINES).map(|_| json!({"type":"user"})).collect());
     let first = import_history(&mut db, &mut file, &req).unwrap();
-    assert_eq!(first.complete_lines, 128);
+    assert_eq!(first.complete_lines, MAX_LINES);
     assert!(first.more);
     let second = import_history(&mut db, &mut file, &req).unwrap();
     assert_eq!(second.complete_lines, 1);
     assert!(!second.more);
     let old = db.cursor(source.id, &req.stream).unwrap();
     file.get_mut()
-        .extend(std::iter::repeat_n(b'x', (1 << 20) + 1));
-    assert_eq!(
-        import_history(&mut db, &mut file, &req),
-        Err(HistoryError::OversizedRecord)
-    );
+        .extend(std::iter::repeat_n(b'x', MAX_LINE_BYTES + 1));
+    let pending = import_history(&mut db, &mut file, &req).unwrap();
+    assert!(pending.partial_line && !pending.more);
     assert_eq!(db.cursor(source.id, &req.stream).unwrap(), old);
+    // Once complete, the long line is reported and later records still arrive.
+    file.get_mut().push(b'\n');
+    file.get_mut()
+        .extend(lines(vec![frame("msg_after", 25, Some("end_turn"))]).into_inner());
+    let passed = import_history(&mut db, &mut file, &req).unwrap();
+    assert_eq!((passed.oversized, passed.observations), (1, 1));
+}
+
+#[test]
+fn any_numeric_version_is_accepted_when_none_is_pinned_and_models_are_registered() {
+    let mut db = Store::in_memory().unwrap();
+    let source = register(&mut db);
+    let mut req = request(&source);
+    req.expected_version = None;
+    let mut frames = vec![];
+    for (id, version, model) in [
+        ("msg_a", json!("9.8.7"), "synthetic-model-1"),
+        ("msg_b", json!("9.8.8"), "synthetic-model-1"),
+        ("msg_c", json!("9.8.8"), "<synthetic>"),
+        ("msg_d", json!("nightly"), "synthetic-model-1"),
+        ("msg_e", Value::Null, "synthetic-model-1"),
+    ] {
+        let mut value = frame(id, 25, Some("end_turn"));
+        value["version"] = version;
+        value["message"]["model"] = json!(model);
+        frames.push(value);
+    }
+    let report = import_history(&mut db, &mut lines(frames), &req).unwrap();
+    assert_eq!((report.observations, report.rejected), (3, 2));
+    let label = RegistryLabel::new("synthetic-model-1").unwrap();
+    let id = db
+        .register_model(Provider::ClaudeCode, &label, None, None)
+        .unwrap();
+    let count = |model| {
+        db.usage_summary(UsageQuery {
+            scope: source.scope,
+            host: source.host,
+            model,
+            time: TimeSelection::All,
+        })
+        .unwrap()
+        .included_events
+    };
+    assert_eq!(count(ModelSelection::Known(id)), 2);
+    assert_eq!(count(ModelSelection::Unknown), 1);
 }
 
 struct Unreadable;

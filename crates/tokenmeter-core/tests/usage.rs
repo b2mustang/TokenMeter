@@ -63,6 +63,39 @@ fn codex_inclusive_and_input_only_are_distinct_contracts() {
 }
 
 #[test]
+fn codex_cache_writes_are_a_part_of_input() {
+    let raw = |cache_read, cache_write| ReportedUsage {
+        input: Some(100),
+        output: Some(30),
+        cache_read,
+        cache_write,
+        total: Some(130),
+        ..Default::default()
+    };
+    for (cached, written, uncached) in [
+        (Some(20), Some(0), Some(80)),
+        (Some(20), Some(30), Some(50)),
+        (Some(20), Some(80), Some(0)),
+        (None, Some(30), None),
+    ] {
+        let counts = normalize(UsageSemantics::CodexV1, raw(cached, written))
+            .unwrap()
+            .counts;
+        assert_eq!(
+            (counts.cache_write, counts.input_uncached),
+            (written, uncached)
+        );
+        assert_eq!(counts.normalized_total, Some(130));
+    }
+    for (cached, written) in [(Some(20), Some(81)), (None, Some(101))] {
+        assert_eq!(
+            normalize(UsageSemantics::CodexV1, raw(cached, written)),
+            Err(NormalizationError::InvalidBreakdown)
+        );
+    }
+}
+
+#[test]
 fn unrecognized_semantics_preserve_raw_numbers_only() {
     for semantics in [
         UsageSemantics::ClaudeV1,

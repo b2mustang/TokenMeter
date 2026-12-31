@@ -1,21 +1,17 @@
-//! Candidate Claude Code JSONL mapping for a user-selected file and exact
-//! producer version. This importer has no path discovery or quota interface.
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+//! Candidate Claude Code JSONL mapping for a user-selected file. This importer
+//! has no path discovery or quota interface.
+use std::io::{Read, Seek};
 
 use serde::Deserialize;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
-use tokenmeter_core::storage::{
-    Coverage, Provider, SourceKind, SourceRegistration, Store, StoreError, scoped_identity,
-};
-use tokenmeter_core::usage::{ReportedUsage, UsageSemantics, normalize};
-use tokenmeter_core::usage_store::{
-    EventKind, IngestBatch, Outcome, Overlap, SourceIdentity, StreamCheckpoint, UsageObservation,
-};
+use tokenmeter_core::log_import::{LogImport, Projection, import_log};
+use tokenmeter_core::storage::{Provider, SourceRegistration, Store, scoped_identity};
+use tokenmeter_core::usage::{RegistryLabel, ReportedUsage, UsageSemantics, normalize};
+use tokenmeter_core::usage_store::{EventKind, Outcome, Overlap, SourceIdentity, UsageObservation};
+
+pub use tokenmeter_core::log_import::{ImportError as HistoryError, ImportReport as HistoryReport};
 
 const PARSER_VERSION: u32 = 1;
-const MAX_LINES: usize = 128;
-const MAX_LINE_BYTES: usize = 1 << 20;
-const MAX_BATCH_BYTES: i64 = 4 << 20;
 
 pub struct HistoryImport<'a> {
     pub source: &'a SourceRegistration,
@@ -23,40 +19,10 @@ pub struct HistoryImport<'a> {
     /// Zero for a new stream. Increment explicitly on confirmed replacement.
     pub generation: i64,
     pub identity_key: &'a [u8; 32],
-    pub expected_version: &'a str,
+    /// Require one exact producer version. Without it, each assistant record must
+    /// name a numeric version, because an update can land within one session file.
+    pub expected_version: Option<&'a str>,
     pub received_at_ms: i64,
-}
-
-#[derive(Debug, Default, Eq, PartialEq)]
-pub struct HistoryReport {
-    pub complete_lines: usize,
-    /// Observations offered for reconciliation, including updates and replays.
-    pub observations: usize,
-    /// Recognized non-assistant records and records without a usage object.
-    pub skipped: usize,
-    /// Malformed lines and invalid numeric data omitted from this import.
-    pub rejected: usize,
-    pub committed_offset: i64,
-    pub partial_line: bool,
-    pub more: bool,
-}
-
-/// Safe, payload-free errors. An unsupported assistant record, rotation
-/// mismatch, or oversized line leaves the entire current batch uncommitted.
-#[derive(Debug, Clone, Copy, Eq, PartialEq)]
-pub enum HistoryError {
-    InvalidSource,
-    UnsupportedVersion,
-    CheckpointMismatch,
-    OversizedRecord,
-    Io,
-    Storage(StoreError),
-}
-
-impl From<StoreError> for HistoryError {
-    fn from(value: StoreError) -> Self {
-        Self::Storage(value)
-    }
 }
 
 #[derive(Deserialize)]
@@ -77,6 +43,7 @@ struct Assistant<'a> {
 struct Message<'a> {
     role: &'a str,
     id: Option<&'a str>,
+    model: Option<&'a str>,
     stop_reason: Option<&'a str>,
     usage: Option<Usage>,
 }
@@ -117,18 +84,7 @@ fn message_id(id: &str) -> bool {
     })
 }
 
-enum Projection {
-    Observed,
-    Skip,
-    Reject,
-}
-
-fn project(
-    line: &[u8],
-    end: i64,
-    request: &HistoryImport<'_>,
-    observations: &mut Vec<UsageObservation>,
-) -> Result<Projection, HistoryError> {
+fn project(line: &[u8], end: i64, request: &HistoryImport<'_>) -> Result<Projection, HistoryError> {
     // Inspect the header first: non-assistant messages can contain arbitrary
     // structures where an assistant message normally has numeric fields.
     let Ok(header) = serde_json::from_slice::<Header<'_>>(line) else {
@@ -137,8 +93,12 @@ fn project(
     if header.kind != "assistant" {
         return Ok(Projection::Skip);
     }
-    if header.version != Some(request.expected_version) {
-        return Err(HistoryError::UnsupportedVersion);
+    match request.expected_version {
+        Some(expected) if header.version != Some(expected) => {
+            return Err(HistoryError::UnsupportedVersion);
+        }
+        None if !header.version.is_some_and(numeric_version) => return Ok(Projection::Reject),
+        _ => (),
     }
     let Ok(record) = serde_json::from_slice::<Assistant<'_>>(line) else {
         return Ok(Projection::Reject);
@@ -206,7 +166,7 @@ fn project(
         ) => Outcome::Complete,
         _ => Outcome::Partial,
     };
-    observations.push(UsageObservation {
+    let observation = Box::new(UsageObservation {
         identity,
         logical_alias,
         coverage,
@@ -221,112 +181,44 @@ fn project(
         semantics: UsageSemantics::ClaudeV1,
         durations: Default::default(),
     });
-    Ok(Projection::Observed)
+    // Synthetic local messages carry a bracketed placeholder instead of a model.
+    let model = record
+        .message
+        .model
+        .and_then(|name| RegistryLabel::new(name).ok());
+    Ok(Projection::Observed { observation, model })
 }
 
 /// Import a bounded batch from an already-open, caller-selected source. Use
-/// the same scoped stream, key and producer version on resume. The caller
-/// owns file identity verification and explicitly signals rotation. A changed
-/// file with the same size cannot be identified from its length alone.
+/// the same scoped stream, key and producer version on resume.
 pub fn import_history<R: Read + Seek>(
     store: &mut Store,
     input: &mut R,
     request: &HistoryImport<'_>,
 ) -> Result<HistoryReport, HistoryError> {
-    let source = request.source;
-    if source.provider != Provider::ClaudeCode
-        || source.kind != SourceKind::Log
-        || source.coverage != Coverage::RequestEvents
-        || source.adapter_version != PARSER_VERSION
+    if request
+        .expected_version
+        .is_some_and(|v| !numeric_version(v))
     {
-        return Err(HistoryError::InvalidSource);
-    }
-    if !numeric_version(request.expected_version) {
         return Err(HistoryError::UnsupportedVersion);
     }
-    store.require_source(source)?;
-    let binding = scoped_identity(
-        request.identity_key,
-        source.id,
-        &[
-            b"claude-history-v1",
-            &request.stream,
-            request.expected_version.as_bytes(),
-        ],
-    );
-    let old = store.cursor(source.id, &request.stream)?;
-    let start = match old.as_ref().map(|c| c.checkpoint) {
-        None if request.generation == 0 => 0,
-        Some(c) if c.parser_version == PARSER_VERSION && c.boundary == Some(binding) => {
-            if request.generation == c.generation {
-                c.committed_offset
-            } else if c.generation.checked_add(1) == Some(request.generation) {
-                0
-            } else {
-                return Err(HistoryError::CheckpointMismatch);
-            }
-        }
-        _ => return Err(HistoryError::CheckpointMismatch),
-    };
-    let size = input.seek(SeekFrom::End(0)).map_err(|_| HistoryError::Io)?;
-    let start_unsigned = u64::try_from(start).map_err(|_| HistoryError::CheckpointMismatch)?;
-    let available = size
-        .checked_sub(start_unsigned)
-        .ok_or(HistoryError::CheckpointMismatch)?;
-    input
-        .seek(SeekFrom::Start(start_unsigned))
-        .map_err(|_| HistoryError::Io)?;
-    let mut reader = BufReader::new(input.take(available));
-    let mut offset = start;
-    let mut line = Vec::new();
-    let mut observations = Vec::new();
-    let mut report = HistoryReport::default();
-    while report.complete_lines < MAX_LINES && offset - start < MAX_BATCH_BYTES {
-        line.clear();
-        let bytes = reader
-            .by_ref()
-            .take((MAX_LINE_BYTES + 1) as u64)
-            .read_until(b'\n', &mut line)
-            .map_err(|_| HistoryError::Io)?;
-        if line.last() != Some(&b'\n') {
-            if bytes > MAX_LINE_BYTES {
-                return Err(HistoryError::OversizedRecord);
-            }
-            report.partial_line = bytes != 0;
-            break;
-        }
-        offset = offset.checked_add(bytes as i64).ok_or(HistoryError::Io)?;
-        report.complete_lines += 1;
-        match project(&line, offset, request, &mut observations)? {
-            Projection::Observed => (),
-            Projection::Skip => report.skipped += 1,
-            Projection::Reject => report.rejected += 1,
-        }
-    }
-    report.observations = observations.len();
-    report.more = !report.partial_line
-        && (report.complete_lines == MAX_LINES || offset - start >= MAX_BATCH_BYTES)
-        && (offset as u64) < size;
-    if report.complete_lines != 0
-        || old
-            .as_ref()
-            .is_some_and(|c| c.checkpoint.generation != request.generation)
-    {
-        store.ingest(&IngestBatch {
-            source: source.id,
+    let binding: &[&[u8]] = &[
+        b"claude-history-v1",
+        request.expected_version.unwrap_or_default().as_bytes(),
+    ];
+    import_log(
+        store,
+        input,
+        &LogImport {
+            source: request.source,
+            provider: Provider::ClaudeCode,
+            parser_version: PARSER_VERSION,
             stream: request.stream,
-            expected_version: old.as_ref().map_or(0, |c| c.state_version),
-            next: StreamCheckpoint {
-                generation: request.generation,
-                committed_offset: offset,
-                parser_version: PARSER_VERSION,
-                boundary: Some(binding),
-                ..Default::default()
-            },
-            committed_at_ms: request.received_at_ms,
-            observations,
-        })?;
-    }
-    report.committed_offset = offset;
-    Ok(report)
+            generation: request.generation,
+            identity_key: request.identity_key,
+            binding,
+            received_at_ms: request.received_at_ms,
+        },
+        |line, end| project(line, end, request),
+    )
 }
