@@ -3469,6 +3469,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tokenmeter-codex"
+version = "0.1.0-dev"
+dependencies = [
+ "serde",
+ "serde_json",
+ "time",
+ "tokenmeter-core",
+ "uuid",
+]
+
+[[package]]
 name = "tokenmeter-core"
 version = "0.1.0-dev"
 dependencies = [
