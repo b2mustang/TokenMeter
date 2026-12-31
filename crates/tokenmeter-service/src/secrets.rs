@@ -68,7 +68,7 @@ mod tests {
     use super::*;
 
     /// Writes one synthetic entry under a random name and deletes it again. CI
-    /// runs this on Windows and macOS. Its Linux runner has no Secret Service.
+    /// runs this on every platform, on Linux with a new GNOME keyring.
     #[test]
     #[ignore = "uses the real credential store of this computer"]
     fn the_operating_system_store_keeps_and_replaces_a_secret() {

@@ -80,6 +80,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential pkg-config curl wget file libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+          # Only for the tests: a credential store, and a screen without a monitor.
+          sudo apt-get install -y --no-install-recommends dbus gnome-keyring python3-xlib xvfb
           { cc --version; pkg-config --modversion gtk+-3.0 webkit2gtk-4.1; } | tee -a internal-artifact/build-evidence.txt
 
       - name: Record Apple SDK and compiler
@@ -123,8 +125,16 @@ jobs:
         run: python .github/scripts/check_notices.py "$TARGET"
 
       - name: Test the credential store of the operating system
-        if: runner.os != 'Linux'
-        run: cargo test -p tokenmeter-service --lib --locked --target "$TARGET" -- --ignored
+        run: |
+          command='cargo test -p tokenmeter-service --lib --locked --target "$TARGET" -- --ignored'
+          if [ "$RUNNER_OS" = Linux ]; then
+            # A new, empty keyring with a synthetic password, only for this step.
+            dbus-run-session -- bash -ec "
+              printf synthetic | gnome-keyring-daemon --unlock --daemonize --components=secrets > /dev/null 2>&1
+              $command"
+          else
+            eval "$command"
+          fi
 
       - name: Build internal native package
         run: npm run tauri -- build --target "$TARGET" --bundles "$BUNDLE" -- --locked
@@ -133,6 +143,26 @@ jobs:
         run: |
           python .github/scripts/verify_package.py
           git diff --exit-code HEAD -- Cargo.lock package-lock.json
+
+      - name: Install, open, update and remove the package
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a -s '-screen 0 1280x900x24' dbus-run-session -- /usr/bin/python3 .github/scripts/smoke_install.py
+          else
+            python .github/scripts/smoke_install.py
+          fi
+
+      - name: Install the package on Ubuntu without build tools
+        if: runner.os == 'Linux'
+        run: |
+          for version in 22.04 24.04; do
+            docker run --rm -v "$PWD/internal-artifact:/package:ro" "ubuntu:$version" bash -ec '
+              apt-get update -qq
+              DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends /package/*.deb > /dev/null
+              ldd /usr/bin/tokenmeter /usr/bin/tokenmeter-claude > /tmp/libraries
+              ! grep "not found" /tmp/libraries'
+            echo "Ubuntu $version: the package installs and finds every library" | tee -a internal-artifact/build-evidence.txt
+          done
 
       - name: Upload internal bundle and evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
