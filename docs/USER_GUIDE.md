@@ -90,11 +90,12 @@ Each task then shows its tokens, requests, models, running time and estimated AP
 
 ## Company reports
 
-In a company with its own network, TokenMeter can save your token counts in a shared folder, and show the counts of everyone who does the same. It is off until you turn it on.
+In a company with its own network, TokenMeter can report your token counts to a shared folder or a [report server](REPORT_SERVER.md), and show the counts of everyone who does the same. It is off until you turn it on.
 
-1. Under **Settings**, choose **Choose shared folder…**.
-2. Enter your name as it should appear, and choose **Start reporting**. Tick **Also report the names of my tasks** only if others may see them.
-3. Open **Company** to see tokens by person, model and task.
+1. Under **Settings**, choose **Choose shared folder…** and enter your name as it should appear. Or paste the connection code that you got from the administrator of the server, and choose **Connect**.
+2. Tick **Also report the names of my tasks** only if others may see them.
+3. Choose **Start reporting**.
+4. Open **Company** to see tokens by person, model and task. With a server, only people with the reader right have this page.
 
 You can also read the reports without reporting yourself. [Company reports](COMPANY_REPORTS.md) lists what a report contains, who can read it and how to set up the folder.
 

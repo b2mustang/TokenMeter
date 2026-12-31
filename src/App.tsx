@@ -102,13 +102,13 @@ function Desktop() {
   const paused = data?.overview.paused ?? false;
   const dated = data?.usage.rows.filter(row => row.bucket !== null) ?? [];
   const problem = data?.overview.problem;
-  const hasFolder = data?.reporting.folder != null;
+  const readsReports = data != null && (data.reporting.folder !== null || data.reporting.server?.reader === true);
   return <>
     <header className="brand">
       <span className="mark" aria-hidden="true"><i /><i /><i /></span>
       <h1>TokenMeter</h1>
       <nav aria-label="Views">
-        {(Object.keys(views) as View[]).filter(name => name !== 'company' || hasFolder).map(name => <button
+        {(Object.keys(views) as View[]).filter(name => name !== 'company' || readsReports).map(name => <button
           key={name} type="button" className="tab" aria-current={view === name ? 'page' : undefined}
           onClick={() => { setView(name); setNotice(null); }}
         >{views[name]}</button>)}
@@ -148,7 +148,7 @@ function Desktop() {
       tasks={data.tasks} collecting={data.overview.sources.some(s => s.state !== 'off')} working={working} act={act}
       onExport={format => void save(() => exportTasks(format))}
     />}
-    {hasFolder && view === 'company' && <Company working={working} onExport={(format, days) => void save(() => exportCompanyReport(format, days))} />}
+    {readsReports && view === 'company' && <Company working={working} onExport={(format, days) => void save(() => exportCompanyReport(format, days))} />}
     {data && view === 'sources' && <Sources sources={data.overview.sources} act={act} />}
     {data && view === 'rates' && <>
       <Subscriptions preferences={data.preferences} act={act} />
@@ -157,7 +157,7 @@ function Desktop() {
     </>}
     {data && view === 'settings' && <>
       <Settings preferences={data.preferences} target={status?.buildTarget ?? ''} act={act} />
-      <Reporting key={data.reporting.folder} reporting={data.reporting} working={working} act={act} />
+      <Reporting key={data.reporting.folder ?? data.reporting.server?.address} reporting={data.reporting} working={working} act={act} />
     </>}
     {status && <footer>TokenMeter {status.version}, {status.buildTarget}</footer>}
   </>;

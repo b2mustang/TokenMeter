@@ -1,22 +1,26 @@
 //! Reports for a company's closed network, through a folder that everyone there
-//! can reach. Writing one is off until the user turns it on under a name.
-use std::path::{Path, PathBuf};
+//! can reach or a server that knows each person by a key. Reporting is off until
+//! the user turns it on.
+use std::path::Path;
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 use tokenmeter_core::storage::StoreError;
 use tokenmeter_core::tasks;
 use tokenmeter_core::usage_store::{MetricTotal, UsageGroup};
+use tokenmeter_remote::{Address, Client, Connection, Fingerprint, Key, RemoteError};
 use tokenmeter_report::{
-    Cost, Count, Counts, Day, LONGEST_NAME, MAX_DAYS, Report, Row, Source, is_label, merge,
+    Cost, Count, Counts, Day, Folder, LONGEST_NAME, MAX_DAYS, Report, Row, Source, is_label, merge,
     read_folder,
 };
 use uuid::Uuid;
 
 use super::{Service, ServiceError, State, Worker, is_due, lock, now_ms};
 use crate::export::{self, ExportFormat};
-use crate::profile::{Reporting, SourceName};
-use crate::view::{CompanyRow, CompanyView, PersonView, ReportingView, UsageRow};
+use crate::profile::{ReportServer, ReportTarget, Reporting, SourceName};
+use crate::secrets::SecretStore;
+use crate::view::{CompanyRow, CompanyView, PersonView, ReportServerView, ReportingView, UsageRow};
 
 /// Provisional, like the other cadences.
 const REPORT_EVERY: Duration = Duration::from_secs(15 * 60);
@@ -30,12 +34,76 @@ pub(super) struct Progress {
     /// None asks for a new report now.
     started_ms: Option<i64>,
     written_ms: Option<i64>,
-    failing: bool,
+    problem: Option<ServiceError>,
 }
 
 /// A report on its way. A folder in the network can take long to answer, so this
 /// has its own thread, and there is never more than one.
-pub(super) type Writing = JoinHandle<(Uuid, bool)>;
+pub(super) type Writing = JoinHandle<(Uuid, Result<(), ServiceError>)>;
+
+impl From<RemoteError> for ServiceError {
+    fn from(error: RemoteError) -> Self {
+        match error {
+            RemoteError::Unreachable => Self::ReportServer,
+            RemoteError::Certificate => Self::ReportCertificate,
+            RemoteError::Refused => Self::ReportKey,
+            RemoteError::Answer => Self::ReportAnswer,
+        }
+    }
+}
+
+/// Everything needed to reach the folder or the server, without holding up
+/// anything else in the meantime.
+struct Route {
+    target: ReportTarget,
+    key_name: String,
+}
+
+impl Route {
+    fn of(reporting: &Reporting) -> Self {
+        Self {
+            target: reporting.target.clone(),
+            key_name: reporting.key_name(),
+        }
+    }
+
+    fn client(
+        &self,
+        server: &ReportServer,
+        secrets: &dyn SecretStore,
+    ) -> Result<Client, ServiceError> {
+        let key = secrets.read(&self.key_name)?;
+        let address = Address::parse(&server.address);
+        let certificate = Fingerprint::parse(&server.certificate);
+        Ok(Client::new(Connection {
+            address: address.ok_or(ServiceError::Profile)?,
+            certificate: certificate.ok_or(ServiceError::Profile)?,
+            key: key
+                .as_deref()
+                .and_then(Key::parse)
+                .ok_or(ServiceError::SecretStore)?,
+        }))
+    }
+
+    fn write(&self, report: &Report, secrets: &dyn SecretStore) -> Result<(), ServiceError> {
+        match &self.target {
+            ReportTarget::Folder(folder) => {
+                let written = report.write(Path::new(folder));
+                written.map_err(|_| ServiceError::ReportFolder)
+            }
+            ReportTarget::Server(server) => Ok(self.client(server, secrets)?.send(report)?),
+        }
+    }
+
+    fn read(&self, first: Day, secrets: &dyn SecretStore) -> Result<Folder, ServiceError> {
+        match &self.target {
+            ReportTarget::Folder(folder) => {
+                read_folder(Path::new(folder), first).map_err(|_| ServiceError::ReportFolder)
+            }
+            ReportTarget::Server(server) => Ok(self.client(server, secrets)?.read(first)?),
+        }
+    }
+}
 
 fn report_source(name: SourceName) -> Option<Source> {
     match name {
@@ -175,8 +243,8 @@ impl State {
         }))
     }
 
-    /// The next report and its folder, if one is due.
-    fn next_report(&mut self, now: i64) -> Option<(PathBuf, Report)> {
+    /// The next report and the way it goes, if one is due.
+    fn next_report(&mut self, now: i64) -> Option<(Route, Report)> {
         let reporting = self.profile.as_ref()?.reporting.as_ref()?;
         if !(reporting.is_on() || reporting.unsent)
             || !is_due(self.report.started_ms, REPORT_EVERY, now)
@@ -185,22 +253,24 @@ impl State {
         }
         self.report.started_ms = Some(now);
         let name = reporting.name.clone();
-        let (id, folder) = (reporting.id, PathBuf::from(&reporting.folder));
+        let (id, route) = (reporting.id, Route::of(reporting));
         let report = (self.report_rows(now).ok())
             .and_then(|rows| Report::new(id, name, now.max(0), rows))
-            .map(|report| (folder, report));
-        self.report.failing |= report.is_none();
+            .map(|report| (route, report));
+        if report.is_none() {
+            self.report.problem = Some(ServiceError::Storage);
+        }
         report
     }
 
-    fn reported(&mut self, id: Uuid, written: bool) {
+    fn reported(&mut self, id: Uuid, result: Result<(), ServiceError>) {
         let reporting = self.profile.as_mut().and_then(|p| p.reporting.as_mut());
-        // The user may have chosen another folder in the meantime.
+        // The user may have chosen another target in the meantime.
         let Some(reporting) = reporting.filter(|r| r.id == id) else {
             return;
         };
-        self.report.failing = !written;
-        if written {
+        self.report.problem = result.err();
+        if result.is_ok() {
             self.report.written_ms = Some(now_ms());
             // Not if reporting was turned off meanwhile. That asks for a last one.
             if reporting.unsent && self.report.started_ms.is_some() {
@@ -215,19 +285,20 @@ impl Worker {
     /// Note a finished report, and start the next one when it is due.
     pub(super) fn write_report(&mut self) {
         if let Some(done) = self.report.take_if(|thread| thread.is_finished())
-            && let Ok((id, written)) = done.join()
+            && let Ok((id, result)) = done.join()
         {
-            lock(&self.state).reported(id, written);
+            lock(&self.state).reported(id, result);
         }
         if self.report.is_some() {
             return;
         }
-        let Some((folder, report)) = lock(&self.state).next_report(now_ms()) else {
+        let Some((route, report)) = lock(&self.state).next_report(now_ms()) else {
             return;
         };
+        let secrets: Arc<dyn SecretStore> = self.secrets.clone();
         self.report = std::thread::Builder::new()
             .name("tokenmeter-report".into())
-            .spawn(move || (report.id, report.write(&folder).is_ok()))
+            .spawn(move || (report.id, route.write(&report, secrets.as_ref())))
             .ok();
     }
 }
@@ -244,51 +315,137 @@ impl Service {
     pub fn reporting(&self) -> ReportingView {
         let state = lock(&self.state);
         let reporting = state.profile.as_ref().and_then(|p| p.reporting.as_ref());
+        let (folder, server) = match reporting.map(|r| &r.target) {
+            Some(ReportTarget::Folder(folder)) => (Some(folder.clone()), None),
+            Some(ReportTarget::Server(server)) => {
+                let view = ReportServerView {
+                    address: server.address.clone(),
+                    reader: server.reader,
+                };
+                (None, Some(view))
+            }
+            None => (None, None),
+        };
         ReportingView {
-            folder: reporting.map(|r| r.folder.clone()),
+            folder,
+            server,
             name: reporting.map(|r| r.name.clone()).unwrap_or_default(),
             enabled: reporting.is_some_and(Reporting::is_on),
             include_tasks: reporting.is_some_and(|r| r.include_tasks),
             written_ms: state.report.written_ms,
-            failing: state.report.failing,
+            problem: state.report.problem,
         }
     }
 
-    /// Use this shared folder, or none. The caller lets the user choose it in a
-    /// dialog of the system. Reporting has to be off, so that its last report
-    /// still reaches the old folder.
-    pub fn set_report_folder(&self, folder: Option<&Path>) -> Result<(), ServiceError> {
-        let folder = match folder {
-            // Before the state is locked, because a network can take long to answer.
-            Some(path) if path.is_absolute() && path.is_dir() => {
-                Some(path.to_str().ok_or(ServiceError::ReportFolder)?.to_owned())
-            }
-            Some(_) => return Err(ServiceError::ReportFolder),
-            None => None,
+    /// Use this shared folder. The caller lets the user choose it in a dialog of
+    /// the system.
+    pub fn set_report_folder(&self, folder: &Path) -> Result<(), ServiceError> {
+        // Before the state is locked, because a network can take long to answer.
+        if !(folder.is_absolute() && folder.is_dir()) {
+            return Err(ServiceError::ReportFolder);
+        }
+        let folder = folder.to_str().ok_or(ServiceError::ReportFolder)?;
+        self.set_report_target(ReportTarget::Folder(folder.to_owned()), String::new(), None)
+    }
+
+    /// Connect to a report server with the code that its administrator gave to
+    /// the user. This asks the server whose code it is, which also proves that it
+    /// works. Returns that name.
+    pub fn set_report_server(&self, code: &str) -> Result<String, ServiceError> {
+        let connection = Connection::parse(code).ok_or(ServiceError::ReportCode)?;
+        let identity = Client::new(connection.clone()).identity()?;
+        let server = ReportServer {
+            address: connection.address.to_string(),
+            certificate: connection.certificate.to_string(),
+            reader: identity.reader,
         };
+        let (target, name) = (ReportTarget::Server(server), identity.name);
+        self.set_report_target(target, name.clone(), Some(&connection.key))?;
+        Ok(name)
+    }
+
+    fn set_report_target(
+        &self,
+        target: ReportTarget,
+        name: String,
+        key: Option<&Key>,
+    ) -> Result<(), ServiceError> {
         let mut state = lock(&self.state);
         if state.profile.is_none() {
-            if folder.is_none() {
-                return Ok(());
-            }
             state.prepare(&self.config.data_dir, self.secrets.as_ref())?;
         }
         let problem = state.problem.unwrap_or(ServiceError::Storage);
         let profile = state.profile.as_mut().ok_or(problem)?;
-        let old = profile.reporting.as_ref();
-        if old.is_some_and(Reporting::is_on) {
+        let old = profile.reporting.clone();
+        let is_same = |old: &Reporting| match (&old.target, &target) {
+            (ReportTarget::Folder(old), ReportTarget::Folder(new)) => old == new,
+            // A new code for the same person. The report has to stay the same one,
+            // or its days would count twice.
+            (ReportTarget::Server(server), ReportTarget::Server(new)) => {
+                server.certificate == new.certificate
+                    && old.name.to_lowercase() == name.to_lowercase()
+            }
+            _ => false,
+        };
+        let reporting = match &old {
+            Some(old) if is_same(old) => Reporting {
+                name: key.map_or(old.name.clone(), |_| name),
+                target,
+                ..old.clone()
+            },
+            // Reporting has to be off, so that its last report still arrives.
+            Some(old) if old.is_on() => return Err(ServiceError::InvalidInput),
+            // Another target can belong to somebody else. It gets a new report that
+            // does not refer to the old one and has nothing from before.
+            _ => Reporting::new(target, name),
+        };
+        if let Some(key) = key {
+            // First, so that the profile never names a key that was not kept.
+            self.secrets.write(&reporting.key_name(), &key.expose())?;
+        }
+        let id = reporting.id;
+        let mut changed = profile.clone();
+        changed.reporting = Some(reporting);
+        changed.save(&self.config.data_dir)?;
+        *profile = changed;
+        match old.filter(|old| old.id != id) {
+            Some(old) => {
+                state.report = Progress::default();
+                self.forget_key(&old);
+            }
+            None => state.report_soon(),
+        }
+        drop(state);
+        self.wake(super::Signal::Refresh);
+        Ok(())
+    }
+
+    /// The key is of no use without its server. If the credential store fails now,
+    /// the administrator can still take the key's access away.
+    fn forget_key(&self, reporting: &Reporting) {
+        if matches!(reporting.target, ReportTarget::Server(_)) {
+            let _ = self.secrets.remove(&reporting.key_name());
+        }
+    }
+
+    /// Use neither a folder nor a server. Reporting has to be off.
+    pub fn forget_report_target(&self) -> Result<(), ServiceError> {
+        let mut state = lock(&self.state);
+        let Some(profile) = state.profile.as_mut() else {
+            return Ok(());
+        };
+        let Some(old) = profile.reporting.clone() else {
+            return Ok(());
+        };
+        if old.is_on() {
             return Err(ServiceError::InvalidInput);
         }
-        if old.map(|r| &r.folder) == folder.as_ref() {
-            return Ok(());
-        }
         let mut changed = profile.clone();
-        // Another folder can belong to somebody else. It gets a new report that
-        // does not refer to the old one and has nothing from before.
-        changed.reporting = folder.map(Reporting::new);
+        changed.reporting = None;
         changed.save(&self.config.data_dir)?;
         *profile = changed;
         state.report = Progress::default();
+        self.forget_key(&old);
         Ok(())
     }
 
@@ -305,8 +462,12 @@ impl Service {
         let profile = state.profile.as_mut().ok_or(problem)?;
         let mut changed = profile.clone();
         let reporting = changed.reporting.as_mut().ok_or(problem)?;
-        if !is_label(name, LONGEST_NAME) {
-            return Err(ServiceError::InvalidInput);
+        // On a server, the name belongs to the key.
+        if matches!(reporting.target, ReportTarget::Folder(_)) {
+            if !is_label(name, LONGEST_NAME) {
+                return Err(ServiceError::InvalidInput);
+            }
+            name.clone_into(&mut reporting.name);
         }
         let now = now_ms();
         let was_on = reporting.is_on();
@@ -326,7 +487,6 @@ impl Service {
             }
             reporting.unsent = true;
         }
-        reporting.name = name.to_owned();
         reporting.include_tasks = include_tasks;
         changed.save(&self.config.data_dir)?;
         *profile = changed;
@@ -336,19 +496,21 @@ impl Service {
         Ok(())
     }
 
-    fn report_folder(&self) -> Result<PathBuf, ServiceError> {
-        let state = lock(&self.state);
-        let profile = state.profile.as_ref();
-        let folder = profile.and_then(|p| Some(PathBuf::from(&p.reporting.as_ref()?.folder)));
-        folder.ok_or(state.problem.unwrap_or(ServiceError::InvalidInput))
+    /// Read every report, which can take long, without holding up anything else.
+    fn read_reports(&self, first: Day) -> Result<Folder, ServiceError> {
+        let route = {
+            let state = lock(&self.state);
+            let reporting = state.profile.as_ref().and_then(|p| p.reporting.as_ref());
+            let problem = state.problem.unwrap_or(ServiceError::InvalidInput);
+            reporting.map(Route::of).ok_or(problem)?
+        };
+        route.read(first, self.secrets.as_ref())
     }
 
-    /// Add up the reports in the shared folder over the last days, by person,
-    /// model and task. This reads the network without holding up anything else.
+    /// Add up the reports of everyone over the last days, by person, model and task.
     pub fn company_report(&self, days: i64) -> Result<CompanyView, ServiceError> {
         let first = first_day(days)?;
-        let folder =
-            read_folder(&self.report_folder()?, first).map_err(|_| ServiceError::ReportFolder)?;
+        let folder = self.read_reports(first)?;
         let people = folder.people.into_iter().map(|person| PersonView {
             name: person.name,
             computers: person.computers,
@@ -379,8 +541,7 @@ impl Service {
         let directory = self.config.export_dir.as_deref();
         let directory = directory.ok_or(ServiceError::Export)?;
         let first = first_day(days)?;
-        let folder =
-            read_folder(&self.report_folder()?, first).map_err(|_| ServiceError::ReportFolder)?;
+        let folder = self.read_reports(first)?;
         let row =
             |row: &Row| UsageRow::reported(source_name(row.source), row.model.clone(), &row.counts);
         export::write_company(directory, format, &folder, first, row, now_ms())

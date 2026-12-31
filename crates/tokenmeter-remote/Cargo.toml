@@ -1,0 +1,18 @@
+[package]
+name = "tokenmeter-remote"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+tokenmeter-report = { path = "../tokenmeter-report" }
+serde.workspace = true
+serde_json.workspace = true
+getrandom = "=0.4.3"
+http-body-util = "=0.1.5"
+hyper = { version = "=1.13.0", features = ["client", "http1"] }
+hyper-util = { version = "=0.1.21", features = ["tokio"] }
+sha2 = "=0.11.3"
+tokio = { version = "=1.54.1", features = ["net", "rt", "time"] }
+# TLS 1.3 only, with one implementation of the cryptography.
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws_lc_rs"] }

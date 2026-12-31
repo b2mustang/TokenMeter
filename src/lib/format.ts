@@ -25,6 +25,11 @@ export const problemText: Record<Problem, string> = {
   export: 'TokenMeter could not save the file in your Downloads folder.',
   notification: 'The system did not accept the notification. Check that notifications are allowed for TokenMeter.',
   reportFolder: 'TokenMeter cannot open the shared folder. Check the connection to it and that you may use it, then try again.',
+  reportCode: 'This is not a complete connection code. Copy everything from tokenmeter:// to the end.',
+  reportServer: 'The report server does not answer. Check the connection to the network of your company, then try again.',
+  reportCertificate: 'Another server answers at this address, so TokenMeter sent it nothing. Ask the administrator of the report server for a new connection code.',
+  reportKey: 'The report server does not accept your connection code. Ask its administrator for a new one.',
+  reportAnswer: 'The report server did not accept the report. It can be full or have another version. Ask its administrator.',
 };
 
 /** What to tell the user about a failed command. Never the raw error. */

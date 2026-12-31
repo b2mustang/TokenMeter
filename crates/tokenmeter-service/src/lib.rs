@@ -1,7 +1,8 @@
 //! The headless application service behind the desktop: opt-in choices, a
 //! background collector and sanitized views. It writes nothing until the user
 //! chooses something that has to be kept. The only path that a caller supplies is
-//! the shared folder for company reports.
+//! the shared folder for company reports, and the only network address is part of
+//! the code for a report server.
 mod allowance;
 mod export;
 mod logs;
@@ -18,6 +19,7 @@ pub use service::{Config, Service, ServiceError};
 pub use tokenmeter_codex::limits::CodexSearch;
 pub use view::{
     CompanyRow, CompanyView, CostView, EnergyView, GatewayView, LimitView, Overview, PersonView,
-    QuickView, QuotaSetup, RateInput, RateSeriesName, RateView, ReportingView, RunningTask,
-    SensorView, SourceState, SourceView, TaskView, TaxName, TotalView, UsageRow, UsageView,
+    QuickView, QuotaSetup, RateInput, RateSeriesName, RateView, ReportServerView, ReportingView,
+    RunningTask, SensorView, SourceState, SourceView, TaskView, TaxName, TotalView, UsageRow,
+    UsageView,
 };

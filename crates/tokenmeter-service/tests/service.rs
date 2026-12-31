@@ -14,6 +14,8 @@ use serde_json::{Value, json};
 use tokenmeter_core::storage::{
     Coverage, Provider, ScopeKind, SourceKind, SourceRegistration, Store,
 };
+use tokenmeter_remote::Fingerprint;
+use tokenmeter_server::{Data, Server};
 use tokenmeter_service::*;
 use uuid::Uuid;
 
@@ -45,6 +47,11 @@ impl SecretStore for FakeSecrets {
         self.check()?;
         let mut entries = self.entries.lock().unwrap();
         entries.insert(name.into(), value.into());
+        Ok(())
+    }
+    fn remove(&self, name: &str) -> Result<(), SecretUnavailable> {
+        self.check()?;
+        self.entries.lock().unwrap().remove(name);
         Ok(())
     }
 }
@@ -1049,10 +1056,10 @@ fn only_usage_from_the_time_of_reporting_reaches_the_shared_folder() {
     let file = rig.root.join("file");
     fs::write(&file, "").unwrap();
     for bad in [Path::new("share"), &rig.root.join("missing"), &file] {
-        let refused = service.set_report_folder(Some(bad));
+        let refused = service.set_report_folder(bad);
         assert_eq!(refused, Err(ServiceError::ReportFolder));
     }
-    service.set_report_folder(None).unwrap();
+    service.forget_report_target().unwrap();
     assert!(!rig.config.data_dir.exists());
     assert_eq!(service.reporting().folder, None);
 
@@ -1061,7 +1068,7 @@ fn only_usage_from_the_time_of_reporting_reaches_the_shared_folder() {
     append(&rig.claude(), &[claude_line_now("msg_before", 1)]);
     service.refresh();
     wait_for("import", || requests(&service, claude) == 1);
-    service.set_report_folder(Some(&share)).unwrap();
+    service.set_report_folder(&share).unwrap();
     for bad in ["", " Dana", "Da\nna"] {
         let refused = service.set_reporting(true, bad, true);
         assert_eq!(refused, Err(ServiceError::InvalidInput));
@@ -1087,11 +1094,11 @@ fn only_usage_from_the_time_of_reporting_reaches_the_shared_folder() {
     service.refresh();
     wait_for("report", || has(&[(None, 6)]));
     wait_for("status", || service.reporting().written_ms.is_some());
-    assert!(!service.reporting().failing);
+    assert_eq!(service.reporting().problem, None);
     // Tasks are reported only if the user allows it.
     service.set_reporting(true, "Dana Example", true).unwrap();
     wait_for("tasks", || has(&[(None, 4), (Some("Synthetic task"), 2)]));
-    let refused = service.set_report_folder(None);
+    let refused = service.forget_report_target();
     assert_eq!(refused, Err(ServiceError::InvalidInput));
 
     // The last report has everything until reporting was turned off.
@@ -1134,7 +1141,7 @@ fn only_usage_from_the_time_of_reporting_reaches_the_shared_folder() {
     service.set_reporting(false, "Dana Example", false).unwrap();
     let other = rig.root.join("other");
     fs::create_dir(&other).unwrap();
-    service.set_report_folder(Some(&other)).unwrap();
+    service.set_report_folder(&other).unwrap();
     assert_eq!(service.reporting().name, "");
     service.set_reporting(true, "Dana Example", false).unwrap();
     wait_for("new folder", || reports(&other).len() == 1);
@@ -1152,7 +1159,7 @@ fn reports_are_added_up_by_person_and_a_lost_folder_stops_nothing_else() {
     for (rig, name, output) in [(&rig, "=Dana", 1), (&second, "=DANA", 2)] {
         let service = rig.start();
         service.set_enabled(claude, true).unwrap();
-        service.set_report_folder(Some(&share)).unwrap();
+        service.set_report_folder(&share).unwrap();
         service.set_reporting(true, name, false).unwrap();
         std::thread::sleep(Duration::from_millis(15));
         append(&rig.claude(), &[claude_line_now("msg_one", output)]);
@@ -1209,13 +1216,115 @@ fn reports_are_added_up_by_person_and_a_lost_folder_stops_nothing_else() {
     fs::remove_dir_all(&share).unwrap();
     append(&rig.claude(), &[claude_line_now("msg_two", 4)]);
     service.refresh();
-    wait_for("failure", || service.reporting().failing);
+    let lost = Some(ServiceError::ReportFolder);
+    wait_for("failure", || service.reporting().problem == lost);
     wait_for("import", || requests(service, claude) == 2);
     let gone = service.company_report(1).unwrap_err();
     assert_eq!(gone, ServiceError::ReportFolder);
     fs::create_dir(&share).unwrap();
     service.refresh();
-    wait_for("recovery", || !service.reporting().failing && sums() == [5]);
+    wait_for("recovery", || {
+        service.reporting().problem.is_none() && sums() == [5]
+    });
+}
+
+#[test]
+fn a_server_gets_the_reports_and_its_key_stays_in_the_credential_store() {
+    let (rig, manager) = (Rig::new(), Rig::new());
+    let claude = SourceName::ClaudeHistory;
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listen = free.local_addr().unwrap();
+    drop(free);
+    let data = Data::create(&rig.root.join("server"), "127.0.0.1", listen).unwrap();
+    let dana = data.add("Dana Example", false).unwrap();
+    let service = rig.start();
+    // Nothing is stored for a code that does not work.
+    let connect = |code: &str| service.set_report_server(code);
+    assert_eq!(connect("https://127.0.0.1"), Err(ServiceError::ReportCode));
+    assert_eq!(connect(&dana.code()), Err(ServiceError::ReportServer));
+    let server = runtime.block_on(Server::start(data.clone())).unwrap();
+    let mut other = dana.clone();
+    other.certificate = Fingerprint::of(b"synthetic");
+    let refused = connect(&other.code());
+    assert_eq!(refused, Err(ServiceError::ReportCertificate));
+    assert!(!rig.config.data_dir.exists());
+
+    assert_eq!(connect(&dana.code()).as_deref(), Ok("Dana Example"));
+    let view = service.reporting();
+    assert_eq!((view.folder, view.enabled), (None, false));
+    assert_eq!(view.server.unwrap().address, listen.to_string());
+    let pause = || std::thread::sleep(Duration::from_millis(15));
+    service.set_enabled(claude, true).unwrap();
+    append(&rig.claude(), &[claude_line_now("msg_before", 1)]);
+    service.refresh();
+    wait_for("import", || requests(&service, claude) == 1);
+    assert_eq!(reports(&data.reports()).len(), 0);
+    // The name belongs to the key, whatever the window says.
+    pause();
+    service.set_reporting(true, "Someone else", false).unwrap();
+    pause();
+    append(&rig.claude(), &[claude_line_now("msg_one", 2)]);
+    service.refresh();
+    let has = |output| {
+        let all = reports(&data.reports());
+        all.len() == 1 && all[0]["name"] == "Dana Example" && reported(&all[0]) == [(None, output)]
+    };
+    wait_for("report", || has(2));
+    let refused = service.company_report(1).unwrap_err();
+    assert_eq!(refused, ServiceError::ReportKey);
+
+    // A new code for the same person continues the same report.
+    let new = data.add("Dana Example", false).unwrap();
+    service.refresh();
+    let lost = Some(ServiceError::ReportKey);
+    wait_for("the old key to fail", || {
+        service.reporting().problem == lost
+    });
+    let kim = data.add("Kim Example", true).unwrap();
+    assert_eq!(connect(&kim.code()), Err(ServiceError::InvalidInput));
+    connect(&new.code()).unwrap();
+    pause();
+    append(&rig.claude(), &[claude_line_now("msg_two", 4)]);
+    service.refresh();
+    wait_for("the same report", || has(6));
+    drop(service);
+    append(&rig.claude(), &[claude_line_now("msg_three", 8)]);
+    let service = rig.start();
+    wait_for("the report after a restart", || has(14));
+
+    let reader = manager.start();
+    reader.set_report_server(&kim.code()).unwrap();
+    assert!(reader.reporting().server.unwrap().reader);
+    let company = reader.company_report(1).unwrap();
+    assert_eq!((company.people.len(), company.unreadable), (1, 0));
+    let person = &company.people[0];
+    assert_eq!(
+        (person.name.as_str(), person.computers),
+        ("Dana Example", 1)
+    );
+    assert_eq!(person.rows[0].usage.output.known.as_deref(), Some("14"));
+
+    let keys = || {
+        let entries = rig.secrets.entries.lock().unwrap();
+        let names = entries
+            .keys()
+            .filter(|name| name.starts_with("report-key-"));
+        names.count()
+    };
+    assert_eq!(keys(), 1);
+    for file in fs::read_dir(&rig.config.data_dir).unwrap().flatten() {
+        let content = fs::read(file.path()).unwrap_or_default();
+        let content = String::from_utf8_lossy(&content);
+        assert!(!content.contains(&new.key.expose()));
+    }
+    service.set_reporting(false, "", false).unwrap();
+    wait_for("the last report", || service.reporting().problem.is_none());
+    service.forget_report_target().unwrap();
+    assert_eq!(keys(), 0);
+    assert!(service.reporting().server.is_none());
+    let _entered = runtime.enter();
+    drop(server);
 }
 
 #[test]

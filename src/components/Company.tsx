@@ -16,7 +16,7 @@ function Sums({ rows }: { rows: CompanyRow[] }) {
   </>;
 }
 
-/** Every report in the shared folder. It is read when asked, not all the time, because it comes over the network. */
+/** Every report in the shared folder or on the server. It is read when asked, not all the time, because it comes over the network. */
 export function Company({ working, onExport }: { working: boolean; onExport: (format: 'csv' | 'json', days: number) => void }) {
   const [days, setDays] = useState(30);
   const [report, setReport] = useState<CompanyData | null>(null);
@@ -61,14 +61,14 @@ export function Company({ working, onExport }: { working: boolean; onExport: (fo
         <button type="button" className="quiet" disabled={working} onClick={() => onExport('json', days)}>Export JSON</button>
       </div>
     </div>
-    <div role="status">{reading && !report && <p>Reading the shared folder…</p>}</div>
+    <div role="status">{reading && !report && <p>Reading the reports…</p>}</div>
     <div role="alert">
       {failure && <p className="banner warning"><span aria-hidden="true">!</span> {failure}</p>}
       {report !== null && report.unreadable > 0 && <p className="banner warning"><span aria-hidden="true">!</span> {plural(report.unreadable, 'report')} could not be read and {report.unreadable === 1 ? 'is' : 'are'} left out. A damaged file or another version of TokenMeter can be the reason.</p>}
     </div>
     {report && people.length === 0 && <section className="card empty">
       <h2>No reports yet</h2>
-      <p>Reports appear here after someone starts reporting to this folder under Settings.</p>
+      <p>Reports appear here after someone starts reporting under Settings.</p>
     </section>}
     {report && people.length > 0 && <>
       <section className="card" aria-labelledby="people-heading">

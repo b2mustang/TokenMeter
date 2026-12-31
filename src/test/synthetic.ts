@@ -90,7 +90,8 @@ export function tasks(now = Date.now()) {
 }
 
 export const reporting = {
-  folder: null as string | null, name: '', enabled: false, includeTasks: false, writtenMs: null as number | null, failing: false,
+  folder: null as string | null, server: null as { address: string; reader: boolean } | null, name: '', enabled: false, includeTasks: false,
+  writtenMs: null as number | null, problem: null,
 };
 
 export function company(now = Date.now()) {

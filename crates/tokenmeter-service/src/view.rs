@@ -289,14 +289,25 @@ impl UsageRow {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReportingView {
-    /// None until the user has chosen one. Reports are read from it as well.
+    /// None unless the user has chosen one. Reports are read from it as well.
     pub folder: Option<String>,
+    /// None unless the user is connected to one. Never together with a folder.
+    pub server: Option<ReportServerView>,
     pub name: String,
     pub enabled: bool,
     pub include_tasks: bool,
     /// Since TokenMeter was started.
     pub written_ms: Option<i64>,
-    pub failing: bool,
+    /// Why the last report did not arrive.
+    pub problem: Option<ServiceError>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportServerView {
+    pub address: String,
+    /// Whether this person may read the reports of everyone.
+    pub reader: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -317,7 +328,7 @@ pub struct PersonView {
     pub rows: Vec<CompanyRow>,
 }
 
-/// Every report in the shared folder. Anyone who can write there can change them.
+/// Every report in the shared folder or on the server.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CompanyView {

@@ -2,9 +2,19 @@
 
 For a company or another organization with its own network: who used how many tokens, and on which models. No cloud service is involved. This is [FR-14](PRD.md#functional-requirements).
 
-Reports go through a shared folder, such as a Windows share. A report server ([TM-014](BACKLOG.md)) and a shared model server ([TM-015](BACKLOG.md)) are planned and do not exist yet.
+There are two ways to collect the reports. Both use the same reports and show the same page:
 
-## Set it up
+| | Shared folder | [Report server](REPORT_SERVER.md) |
+| --- | --- | --- |
+| Needs | A folder that everyone can reach, such as a Windows share | A computer that runs a small program |
+| Names | Each person enters their own | The administrator assigns them, with a personal key |
+| Who sees the reports | Everyone who can open the folder | Only people with the reader right |
+
+A server that counts tokens in front of a shared model server ([TM-015](BACKLOG.md)) is planned and does not exist yet.
+
+This page describes the shared folder and everything that both ways have in common.
+
+## Set up a shared folder
 
 1. Create a folder that the reporting computers can reach.
 2. Decide who may open it. See [Access to the folder](#access-to-the-folder).
@@ -19,7 +29,7 @@ The page shows requests, tokens and an estimate at API prices for each person, m
 
 | Reported | Never reported |
 | --- | --- |
-| The name entered in Settings | Account names and email addresses |
+| The name entered in Settings, or assigned on the server | Account names and email addresses |
 | Day, tool and model | Time of day |
 | Requests, tokens of each kind, API estimate | Prompts and replies |
 | Names of tasks, only if the person ticks the box | Files, folders, projects and computer names |
@@ -27,7 +37,7 @@ The page shows requests, tokens and an estimate at API prices for each person, m
 - Reporting is off until someone turns it on. It covers only the time in which it is on. Earlier usage is never sent.
 - TokenMeter writes the report when it starts, every 15 minutes and after **Refresh**. The interval is provisional.
 - **Stop reporting** writes a last report. Reports that are already in the folder stay there.
-- A new folder gets a new report without anything from the old one.
+- A new folder or server gets a new report without anything from the old one.
 - A report covers up to 400 days and 20,000 rows. The oldest rows leave first.
 - Someone who deletes recorded history in TokenMeter also removes it from the next report.
 - Requests without a recorded time are left out.
@@ -47,7 +57,7 @@ Recording how employees use tools can need their consent, a works council or a n
 - Every installation has one file. It is replaced as a whole, so nothing counts twice, and a lost connection never leaves half a report.
 - Files of several computers with the same name are added up. Upper and lower case make no difference.
 - Days are in UTC, so that computers in different time zones fit together.
-- A file that is damaged, larger than 16 MiB, or from an unknown version is left out, and the page says how many there are. At most 5,000 files are read.
+- A file that is damaged, larger than 16 MiB, or from an unknown version is left out, and the page says how many there are. At most 5,000 files and 1,000,000 rows are read.
 - A copy under another name is ignored or left out. This includes the copies that synchronized folders make in a conflict.
 
 ## What has been checked

@@ -197,13 +197,20 @@ async fn choose_report_folder<R: Runtime>(
     let Some(folder) = desktop::choose_folder(&window).await else {
         return Ok(false);
     };
-    service.set_report_folder(Some(&folder))?;
+    service.set_report_folder(&folder)?;
     Ok(true)
 }
 
+/// Connect to the report server that the user's code names. The code has a key,
+/// so it only ever goes this way. Returns the name that belongs to it.
 #[tauri::command(async)]
-fn forget_report_folder(backend: State<'_, Backend>) -> Result<(), ServiceError> {
-    backend.service()?.set_report_folder(None)
+fn set_report_server(backend: State<'_, Backend>, code: String) -> Result<String, ServiceError> {
+    backend.service()?.set_report_server(&code)
+}
+
+#[tauri::command(async)]
+fn forget_report_target(backend: State<'_, Backend>) -> Result<(), ServiceError> {
+    backend.service()?.forget_report_target()
 }
 
 #[tauri::command(async)]
@@ -281,7 +288,8 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         export_tasks,
         get_reporting,
         choose_report_folder,
-        forget_report_folder,
+        set_report_server,
+        forget_report_target,
         set_reporting,
         get_company_report,
         export_company_report,
@@ -311,6 +319,10 @@ mod tests {
         }
         fn write(&self, name: &str, value: &str) -> Result<(), SecretUnavailable> {
             self.0.lock().unwrap().insert(name.into(), value.into());
+            Ok(())
+        }
+        fn remove(&self, name: &str) -> Result<(), SecretUnavailable> {
+            self.0.lock().unwrap().remove(name);
             Ok(())
         }
     }
@@ -389,7 +401,8 @@ mod tests {
             ("export_tasks", json!({"format": "json"})),
             ("get_reporting", json!({})),
             ("choose_report_folder", json!({})),
-            ("forget_report_folder", json!({})),
+            ("set_report_server", json!({"code": "tokenmeter://"})),
+            ("forget_report_target", json!({})),
             (
                 "set_reporting",
                 json!({"enabled": true, "name": "Synthetic", "includeTasks": true}),
@@ -514,13 +527,18 @@ mod tests {
             call("set_reporting", input)
         };
         assert_eq!(report(true), Err(json!("invalidInput")));
+        let server = call(
+            "set_report_server",
+            json!({"code": "https://server.example"}),
+        );
+        assert_eq!(server, Err(json!("reportCode")));
         let none = call("get_company_report", json!({"days": 7}));
         assert_eq!(none, Err(json!("invalidInput")));
         let share = root.join("share");
         std::fs::create_dir(&share).unwrap();
         let backend = app.state::<Backend>();
         let service = backend.service().unwrap();
-        service.set_report_folder(Some(&share)).unwrap();
+        service.set_report_folder(&share).unwrap();
         assert_eq!(report(true), Ok(Value::Null));
         let reporting = call("get_reporting", json!({})).unwrap();
         assert_eq!(reporting["enabled"], true);
@@ -531,7 +549,7 @@ mod tests {
         let input = json!({"days": 7, "format": "csv"});
         let name = call("export_company_report", input).unwrap();
         assert!(root.join(name.as_str().unwrap()).is_file());
-        let forget = || call("forget_report_folder", json!({}));
+        let forget = || call("forget_report_target", json!({}));
         assert_eq!(forget(), Err(json!("invalidInput")));
         assert_eq!(report(false), Ok(Value::Null));
         assert_eq!(forget(), Ok(Value::Null));

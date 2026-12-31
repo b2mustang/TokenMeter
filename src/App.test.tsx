@@ -469,7 +469,7 @@ describe('company reports', () => {
       get_reporting: () => reporting,
       choose_report_folder: () => { reporting = { ...chosen }; return true; },
       set_reporting: input => { reporting = { ...reporting, ...input }; return null; },
-      forget_report_folder: () => { reporting = { ...synthetic.reporting }; return null; },
+      forget_report_target: () => { reporting = { ...synthetic.reporting }; return null; },
     });
     render(<App />);
     await screen.findByText('Tokens by day');
@@ -498,11 +498,48 @@ describe('company reports', () => {
     expect(screen.queryByRole('button', { name: 'Company' })).toBeNull();
   });
 
-  it('says when a report could not be saved', async () => {
-    service({ get_reporting: () => ({ ...chosen, enabled: true, name: 'Dana Example', failing: true, writtenMs: 0 }) });
+  it('says when a report did not arrive', async () => {
+    service({ get_reporting: () => ({ ...chosen, enabled: true, name: 'Dana Example', problem: 'reportFolder', writtenMs: 0 }) });
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'Settings' }));
-    expect(screen.getByText(/The last report could not be saved/)).toBeDefined();
+    expect(screen.getByText(/The last report did not arrive. TokenMeter cannot open the shared folder/)).toBeDefined();
+  });
+
+  it('connects to a server with a code that does not stay in the window', async () => {
+    let reporting: Record<string, unknown> = { ...synthetic.reporting };
+    const code = 'tokenmeter://synthetic';
+    let connect: () => unknown = () => Promise.reject('reportCertificate');
+    service({
+      get_reporting: () => reporting,
+      set_report_server: () => connect(),
+      set_reporting: input => { reporting = { ...reporting, ...input }; return null; },
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Settings' }));
+    const enter = (label: RegExp) => {
+      const field = screen.getByLabelText(label) as HTMLInputElement;
+      fireEvent.change(field, { target: { value: ` ${code}\n` } });
+      fireEvent.submit(field.closest('form')!);
+      return field;
+    };
+    expect(enter(/connection code/).value).toBe('');
+    await screen.findByText(/Another server answers at this address/);
+    connect = () => { reporting = { ...reporting, name: 'Dana Example', server: { address: 'reports.example:47800', reader: false } }; return 'Dana Example'; };
+    enter(/connection code/);
+    await screen.findByText('reports.example:47800');
+    expect(calls('set_report_server')).toEqual([{ code }, { code }]);
+    // The name belongs to the code, and only some people may read all reports.
+    expect(screen.queryByLabelText('Your name in the reports')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Company' })).toBeNull();
+    click('Start reporting');
+    await screen.findByText(/Reporting as Dana Example/);
+    expect(calls('set_reporting')).toEqual([{ enabled: true, name: 'Dana Example', includeTasks: false }]);
+    expect(screen.queryByLabelText('New connection code')).toBeNull();
+    reporting = { ...reporting, problem: 'reportKey', server: { address: 'reports.example:47800', reader: true } };
+    click('Refresh');
+    await screen.findByText(/does not accept your connection code/);
+    expect(screen.getByLabelText('New connection code')).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Company' })).toBeDefined();
   });
 
   it('shows tokens by person, model and task', async () => {

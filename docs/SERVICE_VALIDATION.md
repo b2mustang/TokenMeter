@@ -56,7 +56,8 @@ A task is a name with one or more periods ([FR-13](PRD.md#functional-requirement
 - The profile keeps the folder, the name, a random number for the report and the times in which reporting was on. Usage outside these times is never read for a report.
 - The time is cut at each day in UTC and, if tasks are reported, at each start and stop of a task. Every piece belongs to one day and at most one task.
 - A report is written by its own thread, never more than one at a time. A share that does not answer holds up neither the window nor the collection. After a failure the next try comes 15 minutes later, or with **Refresh**.
-- The folder can change only while reporting is off, so that the last report reaches the old folder.
+- The folder or server can change only while reporting is off, so that the last report still arrives. A new code for the same person on the same server continues the same report.
+- A code for a server is tried before anything is stored. Its key goes to the credential store, and never to the profile, the window or an export. It is removed when the user disconnects.
 - The temporary file gets a new random name and is created only if nothing has that name. A link that somebody else placed in the folder is therefore never followed.
 - The page reads the folder when it opens, when the period changes and with **Read again**.
 
@@ -110,7 +111,7 @@ The list prices are part of the program (`crates/tokenmeter-core/src/pricing.rs`
 
 ## Evidence
 
-Twenty-five tests drive the whole service against synthetic logs, a synthetic runtime, a synthetic Codex and an in-memory credential store. They cover each statement above that concerns consent, pause, restart, archiving, compression, replacement, a locked or lost key, a second copy, deletion, prices, subscriptions, cloud energy, tasks, company reports and exports, and they check that prompt, reply, path, key and token markers are absent from every file written. Eighteen deliberate breakages were tried. One of them, which let a copy that does not collect answer the request to show the window, was missed at first; that check has been added.
+Twenty-seven tests drive the whole service against synthetic logs, a synthetic runtime, a synthetic Codex and an in-memory credential store. They cover each statement above that concerns consent, pause, restart, archiving, compression, replacement, a locked or lost key, a second copy, deletion, prices, subscriptions, cloud energy, tasks, company reports and exports, and they check that prompt, reply, path, key and token markers are absent from every file written. Eighteen deliberate breakages were tried. One of them, which let a copy that does not collect answer the request to show the window, was missed at first; that check has been added.
 
 Three more tests cover the periods of tasks, including a clock that is set back, and one opens a database of version 1 with the new version. Thirteen deliberate breakages of the task code were tried. One, which added a needless period when a task was stopped and continued in the same millisecond, was missed at first; that check has been added. No person has used tasks with real work yet.
 
@@ -120,6 +121,6 @@ A first import runs in batches in the background, and a call from the window goe
 
 CI also writes, replaces and deletes one synthetic entry in the real credential store on Windows and macOS, and in a GNOME keyring on Linux. On 2026-12-31, with the owner's consent, this service read the real log folders of one Windows computer. The totals matched a second count for [Claude Code](TM006_VALIDATION.md#comparison-with-real-logs) and [Codex](TM007_VALIDATION.md#comparison-with-real-sessions).
 
-Two tests drive the commands through the real permission system. They show that each command is refused for another window and for a remote page, and that unknown sources and values are rejected. Forty-four tests cover the window with synthetic replies. On Windows, a development build was started with every source off: the first screen appeared, an unknown source was refused, no database was created and the window closed normally. That run used no real source.
+Two tests drive the commands through the real permission system. They show that each command is refused for another window and for a remote page, and that unknown sources and values are rejected. Forty-five tests cover the window with synthetic replies. On Windows, a development build was started with every source off: the first screen appeared, an unknown source was refused, no database was created and the window closed normally. That run used no real source.
 
 A second Windows build with its own name, a key store in memory and a synthetic Codex was driven through the background functions on 2026-12-30. Windows accepted a test notification and one alert. The window was hidden after closing, and the hidden application used 0.1 to 0.3 seconds of processor time in 15 seconds, including the web view. A second start ended by itself within half a second and brought the first window to the front. With the setting off, closing ended the application. Whether a notification appears on screen, how the tray menu looks and everything on macOS and Linux still need a person to check them.

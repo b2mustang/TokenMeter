@@ -4,7 +4,8 @@ import { count, flag, instant, list, nullable, oneOf, record, text, whole, type 
 export { isTauri };
 
 const sourceName = oneOf('claudeHistory', 'claudeQuota', 'codexHistory', 'codexQuota', 'ollama', 'lmStudio', 'telemetry');
-const problem = oneOf('profile', 'secretStore', 'inUse', 'storage', 'busy', 'random', 'invalidInput', 'notRunning', 'rateOrder', 'export', 'notification', 'reportFolder');
+const problem = oneOf('profile', 'secretStore', 'inUse', 'storage', 'busy', 'random', 'invalidInput', 'notRunning', 'rateOrder', 'export', 'notification',
+  'reportFolder', 'reportCode', 'reportServer', 'reportCertificate', 'reportKey', 'reportAnswer');
 
 const appStatus = record({ appName: oneOf('TokenMeter'), version: text, buildTarget: text });
 
@@ -77,7 +78,8 @@ const tasks = list(record({
 }));
 
 const reporting = record({
-  folder: nullable(text), name: text, enabled: flag, includeTasks: flag, writtenMs: nullable(instant), failing: flag,
+  folder: nullable(text), server: nullable(record({ address: text, reader: flag })), name: text, enabled: flag, includeTasks: flag,
+  writtenMs: nullable(instant), problem: nullable(problem),
 });
 const companyRow = record({ ...usageFields, task: nullable(text) });
 const company = record({
@@ -167,7 +169,9 @@ export const exportTasks = (format: 'csv' | 'json') => call('export_tasks', text
 export const getReporting = () => call('get_reporting', reporting);
 /** False if the user closed the dialog without a choice. */
 export const chooseReportFolder = () => call('choose_report_folder', flag);
-export const forgetReportFolder = () => call('forget_report_folder', nothing);
+/** Connects with the code from the server's administrator, and resolves to the name that belongs to it. */
+export const setReportServer = (code: string) => call('set_report_server', text, { code });
+export const forgetReportTarget = () => call('forget_report_target', nothing);
 export const setReporting = (enabled: boolean, name: string, includeTasks: boolean) => call('set_reporting', nothing, { enabled, name, includeTasks });
 export const getCompanyReport = (days: number) => call('get_company_report', company, { days });
 export const exportCompanyReport = (format: 'csv' | 'json', days: number) => call('export_company_report', text, { format, days });

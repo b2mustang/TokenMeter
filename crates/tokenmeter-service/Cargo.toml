@@ -9,6 +9,7 @@ tokenmeter-core = { path = "../tokenmeter-core" }
 tokenmeter-claude = { path = "../tokenmeter-claude" }
 tokenmeter-codex = { path = "../tokenmeter-codex" }
 tokenmeter-gateway = { path = "../tokenmeter-gateway" }
+tokenmeter-remote = { path = "../tokenmeter-remote" }
 tokenmeter-report = { path = "../tokenmeter-report" }
 tokenmeter-telemetry = { path = "../tokenmeter-telemetry" }
 serde.workspace = true
@@ -31,4 +32,5 @@ apple-native-keyring-store = { version = "=1.0.3", features = ["keychain"] }
 dbus-secret-service-keyring-store = { version = "=1.1.0", features = ["crypto-rust"] }
 
 [dev-dependencies]
+tokenmeter-server = { path = "../tokenmeter-server" }
 ruzstd = { version = "=0.9.1", default-features = false, features = ["std"] }

@@ -24,8 +24,11 @@ pub const MAX_DAYS: i64 = 400;
 /// A writer leaves out its oldest rows beyond this.
 pub const MAX_ROWS: usize = 20_000;
 pub const MAX_BYTES: u64 = 16 * 1024 * 1024;
-/// Far more than one company page can show.
-const MAX_FILES: usize = 5_000;
+/// Far more than one company page can show. Reports beyond this are left out.
+pub const MAX_REPORTS: usize = 5_000;
+/// Keeps the reports of others from filling the memory of the reader. It is
+/// enough for 500 people with five models each on every day of a year.
+const MAX_ROWS_IN_ALL: usize = 1_000_000;
 pub const LONGEST_NAME: usize = 80;
 const LONGEST_MODEL: usize = 200;
 /// JavaScript and many spreadsheets read larger numbers inexactly.
@@ -56,7 +59,7 @@ impl Day {
         (0..=9999).contains(&time.year()).then(|| Self(time.date()))
     }
 
-    fn parse(text: &str) -> Option<Self> {
+    pub fn parse(text: &str) -> Option<Self> {
         let digits = |range: std::ops::Range<usize>| {
             let part = text.get(range)?;
             let plain = part.bytes().all(|b| b.is_ascii_digit());
@@ -249,6 +252,24 @@ impl Report {
         report.is_valid().then_some(report)
     }
 
+    /// Read one report of a folder. None if it is damaged, too large or not a
+    /// plain file.
+    pub fn read(folder: &Path, id: Uuid) -> Option<Self> {
+        let path = folder.join(name(id));
+        // Not a link, a device or a folder.
+        if !fs::symlink_metadata(&path).ok()?.is_file() {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        let file = File::open(&path).ok()?;
+        file.take(MAX_BYTES + 1).read_to_end(&mut bytes).ok()?;
+        if bytes.len() as u64 > MAX_BYTES {
+            return None;
+        }
+        // A renamed copy of a report must not count a second time.
+        Self::parse(&bytes).filter(|report| report.id == id)
+    }
+
     fn is_valid(&self) -> bool {
         let row = |row: &Row| {
             row.model.as_deref().is_none_or(is_model)
@@ -327,47 +348,47 @@ pub fn merge<K: Ord>(rows: impl IntoIterator<Item = Row>, key: impl Fn(&Row) -> 
     merged.into_values().collect()
 }
 
-fn read_file(path: &Path, id: Uuid) -> Option<Report> {
-    // Not a link, a device or a folder.
-    if !fs::symlink_metadata(path).ok()?.is_file() {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    let file = File::open(path).ok()?;
-    file.take(MAX_BYTES + 1).read_to_end(&mut bytes).ok()?;
-    if bytes.len() as u64 > MAX_BYTES {
-        return None;
-    }
-    // A renamed copy of a report must not count a second time.
-    Report::parse(&bytes).filter(|report| report.id == id)
+/// Adds up reports by person, wherever they come from.
+pub struct Collection {
+    first: Day,
+    people: BTreeMap<String, Person>,
+    reports: usize,
+    rows: usize,
+    unreadable: usize,
 }
 
-/// Add up every report in the folder from the given day on. Other files are
-/// ignored, such as the copies that a synchronized folder makes in a conflict.
-pub fn read_folder(folder: &Path, first: Day) -> io::Result<Folder> {
-    let mut result = Folder::default();
-    let mut people = BTreeMap::<String, Person>::new();
-    let mut files = 0;
-    for entry in fs::read_dir(folder)? {
-        let entry = entry?;
-        let file = entry.file_name();
-        let id = file
-            .to_str()
-            .and_then(|f| f.strip_prefix(PREFIX)?.strip_suffix(SUFFIX));
-        let Some(id) = id.and_then(|id| Uuid::parse_str(id).ok()) else {
-            continue;
-        };
-        if entry.file_name() != *name(id) {
-            continue;
+impl Collection {
+    /// Only what was used from the given day on counts.
+    pub fn new(first: Day) -> Self {
+        Self {
+            first,
+            people: BTreeMap::new(),
+            reports: 0,
+            rows: 0,
+            unreadable: 0,
         }
-        files += 1;
-        let report = (files <= MAX_FILES).then(|| read_file(&entry.path(), id));
-        let Some(report) = report.flatten() else {
-            result.unreadable += 1;
-            continue;
+    }
+
+    /// Whether any further report would be left out.
+    pub fn is_full(&self) -> bool {
+        self.reports >= MAX_REPORTS
+    }
+
+    /// None stands for a report that could not be read.
+    pub fn add(&mut self, report: Option<Report>) {
+        let Some(mut report) = report.filter(|_| !self.is_full()) else {
+            self.unreadable += 1;
+            return;
         };
-        let rows = report.rows.into_iter().filter(|row| row.day >= first);
-        let person = people
+        report.rows.retain(|row| row.day >= self.first);
+        if self.rows + report.rows.len() > MAX_ROWS_IN_ALL {
+            self.unreadable += 1;
+            return;
+        }
+        self.reports += 1;
+        self.rows += report.rows.len();
+        let person = self
+            .people
             .entry(report.name.to_lowercase())
             .or_insert_with(|| Person {
                 name: report.name,
@@ -377,14 +398,45 @@ pub fn read_folder(folder: &Path, first: Day) -> io::Result<Folder> {
             });
         person.computers += 1;
         person.reported_at_ms = person.reported_at_ms.max(report.reported_at_ms);
-        person.rows.extend(rows);
+        person.rows.extend(report.rows);
     }
-    result.people = people.into_values().collect();
-    for person in &mut result.people {
-        let rows = std::mem::take(&mut person.rows);
-        person.rows = merge(rows, |row| {
-            (row.day, row.source, row.model.clone(), row.task.clone())
-        });
+
+    pub fn finish(self) -> Folder {
+        let mut people: Vec<_> = self.people.into_values().collect();
+        for person in &mut people {
+            let rows = std::mem::take(&mut person.rows);
+            person.rows = merge(rows, |row| {
+                (row.day, row.source, row.model.clone(), row.task.clone())
+            });
+        }
+        Folder {
+            people,
+            unreadable: self.unreadable,
+        }
     }
-    Ok(result)
+}
+
+/// The reports in a folder. Other files are ignored, such as the copies that a
+/// synchronized folder makes in a conflict.
+pub fn report_ids(folder: &Path) -> io::Result<Vec<Uuid>> {
+    let mut ids = Vec::new();
+    for entry in fs::read_dir(folder)? {
+        let file = entry?.file_name();
+        let id = file
+            .to_str()
+            .and_then(|f| f.strip_prefix(PREFIX)?.strip_suffix(SUFFIX));
+        let id = id.and_then(|id| Uuid::parse_str(id).ok());
+        ids.extend(id.filter(|id| file == *name(*id)));
+    }
+    Ok(ids)
+}
+
+/// Add up every report in the folder from the given day on.
+pub fn read_folder(folder: &Path, first: Day) -> io::Result<Folder> {
+    let mut collection = Collection::new(first);
+    for id in report_ids(folder)? {
+        let readable = !collection.is_full();
+        collection.add(readable.then(|| Report::read(folder, id)).flatten());
+    }
+    Ok(collection.finish())
 }

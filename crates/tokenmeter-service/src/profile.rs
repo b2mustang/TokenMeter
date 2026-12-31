@@ -135,6 +135,25 @@ pub struct Preferences {
     pub energy_assumptions: Vec<EnergyAssumption>,
 }
 
+/// A report server that the user connected to with a code.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ReportServer {
+    pub address: String,
+    /// The digest of the only certificate to accept.
+    pub certificate: String,
+    /// Whether the server lets this person read the reports of everyone.
+    pub reader: bool,
+}
+
+/// Where reports go, and where those of others are read.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum ReportTarget {
+    Folder(String),
+    Server(ReportServer),
+}
+
 /// The report for a company's closed network.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -142,26 +161,31 @@ pub(crate) struct Reporting {
     /// Random and used for nothing else, so a report cannot be linked to this
     /// installation's other numbers.
     pub id: Uuid,
-    pub folder: String,
-    /// Empty until the user enters one.
+    pub target: ReportTarget,
+    /// Empty until the user enters one. A server knows the name already.
     pub name: String,
     pub include_tasks: bool,
     /// When reporting was on. Usage from outside is never reported.
     pub periods: Vec<(i64, Option<i64>)>,
-    /// Reporting was turned off, and the last report is not in the folder yet.
+    /// Reporting was turned off, and the last report has not arrived yet.
     pub unsent: bool,
 }
 
 impl Reporting {
-    pub fn new(folder: String) -> Self {
+    pub fn new(target: ReportTarget, name: String) -> Self {
         Self {
             id: Uuid::new_v4(),
-            folder,
-            name: String::new(),
+            target,
+            name,
             include_tasks: false,
             periods: Vec::new(),
             unsent: false,
         }
+    }
+
+    /// Names the personal key for a server in the credential store.
+    pub fn key_name(&self) -> String {
+        format!("report-key-{}", self.id)
     }
 
     pub fn is_on(&self) -> bool {

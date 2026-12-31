@@ -89,6 +89,16 @@ pub enum ServiceError {
     Notification,
     /// The shared folder for company reports cannot be read.
     ReportFolder,
+    /// This is not a connection code for a report server.
+    ReportCode,
+    /// The report server does not answer.
+    ReportServer,
+    /// Something else answers in its place.
+    ReportCertificate,
+    /// The report server does not accept the personal key.
+    ReportKey,
+    /// The report server gave an answer that does not help.
+    ReportAnswer,
 }
 
 impl fmt::Display for ServiceError {
@@ -674,6 +684,7 @@ impl LimitsSchedule {
 
 struct Worker {
     config: Config,
+    secrets: Arc<dyn SecretStore>,
     state: Arc<Shared>,
     signal: Receiver<Signal>,
     runtime: Option<tokio::runtime::Runtime>,
@@ -922,6 +933,7 @@ impl Service {
         let (signal, receiver) = channel();
         let worker = Worker {
             config: config.clone(),
+            secrets: secrets.clone(),
             state: state.clone(),
             signal: receiver,
             runtime: None,
