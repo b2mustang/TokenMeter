@@ -23,6 +23,7 @@ use tokenmeter_core::storage::{Store, StoreError, scoped_identity};
 use tokenmeter_core::usage::RegistryLabel;
 use tokenmeter_core::usage_store::{ModelSelection, TimeSelection, UsageQuery};
 use tokenmeter_gateway::{AccessToken, Gateway, GatewayConfig, ObservedRequest, store_requests};
+use tokenmeter_report::is_label;
 use tokenmeter_telemetry::{Meter, Reading, Telemetry};
 use tokio::sync::mpsc as queue;
 use uuid::Uuid;
@@ -41,6 +42,7 @@ use crate::view::{
     UsageView,
 };
 
+mod reporting;
 mod tasks;
 
 /// Provisional cadences. The owner has not yet chosen product defaults.
@@ -85,6 +87,8 @@ pub enum ServiceError {
     Export,
     /// The system did not accept a notification.
     Notification,
+    /// The shared folder for company reports cannot be read.
+    ReportFolder,
 }
 
 impl fmt::Display for ServiceError {
@@ -149,6 +153,7 @@ struct State {
     last_success: BTreeMap<SourceName, i64>,
     failing: BTreeSet<SourceName>,
     alerts: Vec<AllowanceWindow>,
+    report: reporting::Progress,
     unsaved_changes: bool,
 }
 
@@ -229,6 +234,7 @@ impl State {
             last_success: BTreeMap::new(),
             failing: BTreeSet::new(),
             alerts: Vec::new(),
+            report: reporting::Progress::default(),
             unsaved_changes: false,
         };
         state.problem = state.open(&config.data_dir, secrets).err();
@@ -655,12 +661,14 @@ struct LimitsSchedule {
     wait: Duration,
 }
 
+fn is_due(started_ms: Option<i64>, wait: Duration, now_ms: i64) -> bool {
+    // A start in the future means that the clock was set back.
+    started_ms.is_none_or(|started| !(started..started + wait.as_millis() as i64).contains(&now_ms))
+}
+
 impl LimitsSchedule {
     fn due(&self, now_ms: i64) -> bool {
-        // A start in the future means that the clock was set back.
-        self.started_ms.is_none_or(|started| {
-            !(started..started + self.wait.as_millis() as i64).contains(&now_ms)
-        })
+        is_due(self.started_ms, self.wait, now_ms)
     }
 }
 
@@ -671,6 +679,7 @@ struct Worker {
     runtime: Option<tokio::runtime::Runtime>,
     telemetry: Option<Telemetry>,
     limits: LimitsSchedule,
+    report: Option<reporting::Writing>,
 }
 
 impl Worker {
@@ -688,6 +697,7 @@ impl Worker {
                     scan_at = Instant::now();
                     sample_at = Instant::now();
                     self.limits.wait = LIMITS_AGAIN_AFTER;
+                    lock(&self.state).report_soon();
                 }
                 Err(RecvTimeoutError::Timeout) => {}
             }
@@ -711,6 +721,7 @@ impl Worker {
             self.state.give_way();
             busy = lock(&self.state).import();
             if !busy {
+                self.write_report();
                 lock(&self.state).save_changes(&self.config.data_dir);
             }
         }
@@ -920,6 +931,7 @@ impl Service {
                 started_ms: None,
                 wait: LIMITS_EVERY,
             },
+            report: None,
         };
         let worker = std::thread::Builder::new()
             .name("tokenmeter-collector".into())
@@ -1452,13 +1464,6 @@ impl Drop for Service {
     fn drop(&mut self) {
         self.stop();
     }
-}
-
-/// Fit to show as one line.
-fn is_label(text: &str, longest: usize) -> bool {
-    (1..=longest).contains(&text.chars().count())
-        && text.trim() == text
-        && !text.chars().any(char::is_control)
 }
 
 /// The assumptions as numbers, or None if one of them makes no sense.

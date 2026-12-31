@@ -68,6 +68,8 @@ button.danger:hover:enabled { background: #4a2c20; }
 .empty { padding: 2rem 1.5rem; }
 .empty button { margin-top: 1.25rem; }
 .note { font-size: .85rem; }
+.actions.spaced { margin-top: 1rem; }
+.folder { overflow-wrap: anywhere; }
 
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 1rem; margin-top: 1rem; }
 .tile { background: var(--surface); border: 1px solid var(--grid); border-radius: .75rem; padding: 1rem 1.25rem; }

@@ -4,11 +4,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use tauri::ipc::Invoke;
-use tauri::{AppHandle, Manager, Runtime, State};
+use tauri::{AppHandle, Manager, Runtime, State, WebviewWindow};
 use tokenmeter_core::{AppStatus, foundation_status};
 use tokenmeter_service::{
-    CodexSearch, Config, EnergyView, ExportFormat, OsSecrets, Overview, Preferences, RateInput,
-    RateView, Service, ServiceError, SourceName, TaskView, UsageView,
+    CodexSearch, CompanyView, Config, EnergyView, ExportFormat, OsSecrets, Overview, Preferences,
+    RateInput, RateView, ReportingView, Service, ServiceError, SourceName, TaskView, UsageView,
 };
 use uuid::Uuid;
 
@@ -182,6 +182,57 @@ fn export_tasks(backend: State<'_, Backend>, format: ExportFormat) -> Result<Str
 }
 
 #[tauri::command(async)]
+fn get_reporting(backend: State<'_, Backend>) -> Result<ReportingView, ServiceError> {
+    Ok(backend.service()?.reporting())
+}
+
+/// Let the user choose the shared folder in a dialog of the system. The window
+/// cannot name a folder itself. Returns false if the user cancelled.
+#[tauri::command]
+async fn choose_report_folder<R: Runtime>(
+    window: WebviewWindow<R>,
+    backend: State<'_, Backend>,
+) -> Result<bool, ServiceError> {
+    let service = backend.service()?;
+    let Some(folder) = desktop::choose_folder(&window).await else {
+        return Ok(false);
+    };
+    service.set_report_folder(Some(&folder))?;
+    Ok(true)
+}
+
+#[tauri::command(async)]
+fn forget_report_folder(backend: State<'_, Backend>) -> Result<(), ServiceError> {
+    backend.service()?.set_report_folder(None)
+}
+
+#[tauri::command(async)]
+fn set_reporting(
+    backend: State<'_, Backend>,
+    enabled: bool,
+    name: String,
+    include_tasks: bool,
+) -> Result<(), ServiceError> {
+    let service = backend.service()?;
+    service.set_reporting(enabled, &name, include_tasks)
+}
+
+#[tauri::command(async)]
+fn get_company_report(backend: State<'_, Backend>, days: i64) -> Result<CompanyView, ServiceError> {
+    backend.service()?.company_report(days)
+}
+
+/// Returns the name of the new file in the user's Downloads folder.
+#[tauri::command(async)]
+fn export_company_report(
+    backend: State<'_, Backend>,
+    format: ExportFormat,
+    days: i64,
+) -> Result<String, ServiceError> {
+    backend.service()?.export_company_report(format, days)
+}
+
+#[tauri::command(async)]
 fn get_preferences(backend: State<'_, Backend>) -> Result<Preferences, ServiceError> {
     Ok(backend.service()?.preferences())
 }
@@ -228,6 +279,12 @@ pub fn handler<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'stat
         stop_task,
         delete_task,
         export_tasks,
+        get_reporting,
+        choose_report_folder,
+        forget_report_folder,
+        set_reporting,
+        get_company_report,
+        export_company_report,
         get_preferences,
         set_preferences,
         send_test_notification,
@@ -330,6 +387,15 @@ mod tests {
                 json!({"task": "00000000-0000-4000-8000-000000000000"}),
             ),
             ("export_tasks", json!({"format": "json"})),
+            ("get_reporting", json!({})),
+            ("choose_report_folder", json!({})),
+            ("forget_report_folder", json!({})),
+            (
+                "set_reporting",
+                json!({"enabled": true, "name": "Synthetic", "includeTasks": true}),
+            ),
+            ("get_company_report", json!({"days": 1})),
+            ("export_company_report", json!({"days": 1, "format": "csv"})),
             ("get_preferences", json!({})),
             (
                 "set_preferences",
@@ -442,6 +508,35 @@ mod tests {
         let deleted = call("delete_task", json!({"task": tasks[0]["id"]}));
         assert_eq!(deleted, Ok(Value::Null));
         assert_eq!(call("get_tasks", json!({})), Ok(json!([])));
+        // Only the dialog can name a folder. Here it stands for the user's choice.
+        let report = |enabled: bool| {
+            let input = json!({"enabled": enabled, "name": "Synthetic", "includeTasks": false});
+            call("set_reporting", input)
+        };
+        assert_eq!(report(true), Err(json!("invalidInput")));
+        let none = call("get_company_report", json!({"days": 7}));
+        assert_eq!(none, Err(json!("invalidInput")));
+        let share = root.join("share");
+        std::fs::create_dir(&share).unwrap();
+        let backend = app.state::<Backend>();
+        let service = backend.service().unwrap();
+        service.set_report_folder(Some(&share)).unwrap();
+        assert_eq!(report(true), Ok(Value::Null));
+        let reporting = call("get_reporting", json!({})).unwrap();
+        assert_eq!(reporting["enabled"], true);
+        assert_eq!(reporting["folder"], json!(share));
+        let company = call("get_company_report", json!({"days": 7})).unwrap();
+        assert_eq!(company["unreadable"], 0);
+        assert!(company["people"].is_array());
+        let input = json!({"days": 7, "format": "csv"});
+        let name = call("export_company_report", input).unwrap();
+        assert!(root.join(name.as_str().unwrap()).is_file());
+        let forget = || call("forget_report_folder", json!({}));
+        assert_eq!(forget(), Err(json!("invalidInput")));
+        assert_eq!(report(false), Ok(Value::Null));
+        assert_eq!(forget(), Ok(Value::Null));
+        let reporting = call("get_reporting", json!({})).unwrap();
+        assert_eq!(reporting["folder"], Value::Null);
         assert_eq!(call("set_paused", json!({"paused": true})), Ok(Value::Null));
         assert_eq!(call("get_overview", json!({})).unwrap()["paused"], true);
         let off = json!({"runInBackground": false, "alertPercent": null, "subscriptions": [],

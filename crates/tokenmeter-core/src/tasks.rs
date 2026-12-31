@@ -25,20 +25,25 @@ impl Task {
             .map(|(start, _)| *start)
     }
 
-    /// The periods until now, in order and without overlap. A changed clock can
-    /// make stored periods overlap.
+    /// The periods until now, in order and without overlap.
     pub fn spans(&self, now_ms: i64) -> Vec<(i64, i64)> {
-        let mut spans = Vec::<(i64, i64)>::new();
-        for (start, end) in &self.periods {
-            let end = end.unwrap_or(now_ms);
-            match spans.last_mut() {
-                Some(last) if *start <= last.1 => last.1 = last.1.max(end),
-                _ if end > *start => spans.push((*start, end)),
-                _ => {}
-            }
-        }
-        spans
+        spans(&self.periods, now_ms)
     }
+}
+
+/// Periods until now, in order and without overlap. They come in order of their
+/// start, but a changed clock can make them overlap.
+pub fn spans(periods: &[(i64, Option<i64>)], now_ms: i64) -> Vec<(i64, i64)> {
+    let mut spans = Vec::<(i64, i64)>::new();
+    for (start, end) in periods {
+        let end = end.unwrap_or(now_ms);
+        match spans.last_mut() {
+            Some(last) if *start <= last.1 => last.1 = last.1.max(end),
+            _ if end > *start => spans.push((*start, end)),
+            _ => {}
+        }
+    }
+    spans
 }
 
 impl Store {

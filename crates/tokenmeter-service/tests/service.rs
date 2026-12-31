@@ -1006,6 +1006,218 @@ fn a_task_has_the_usage_between_its_start_and_stop() {
     assert_eq!(requests(&service, claude), 1);
 }
 
+impl Rig {
+    fn share(&self) -> PathBuf {
+        let share = self.root.join("share");
+        fs::create_dir_all(&share).unwrap();
+        share
+    }
+}
+
+/// The reports in a synthetic shared folder.
+fn reports(share: &Path) -> Vec<Value> {
+    let files = fs::read_dir(share).unwrap().flatten();
+    let finished = files.filter(|f| f.path().extension().is_some_and(|e| e == "json"));
+    finished
+        .filter_map(|f| serde_json::from_slice(&fs::read(f.path()).ok()?).ok())
+        .collect()
+}
+
+/// All output tokens in a report, by task.
+fn reported(report: &Value) -> Vec<(Option<&str>, u64)> {
+    let mut sums = Vec::<(Option<&str>, u64)>::new();
+    for row in report["rows"].as_array().unwrap() {
+        let output = row["counts"]["output"]["known"].as_u64().unwrap();
+        let task = row["task"].as_str();
+        match sums.iter_mut().find(|(name, _)| *name == task) {
+            Some((_, sum)) => *sum += output,
+            None => sums.push((task, output)),
+        }
+    }
+    sums.sort_unstable();
+    sums
+}
+
+#[test]
+fn only_usage_from_the_time_of_reporting_reaches_the_shared_folder() {
+    let rig = Rig::new();
+    let (share, claude) = (rig.share(), SourceName::ClaudeHistory);
+    let pause = || std::thread::sleep(Duration::from_millis(15));
+    let service = rig.start();
+    let refused = service.set_reporting(true, "Dana Example", true);
+    assert_eq!(refused, Err(ServiceError::InvalidInput));
+    let file = rig.root.join("file");
+    fs::write(&file, "").unwrap();
+    for bad in [Path::new("share"), &rig.root.join("missing"), &file] {
+        let refused = service.set_report_folder(Some(bad));
+        assert_eq!(refused, Err(ServiceError::ReportFolder));
+    }
+    service.set_report_folder(None).unwrap();
+    assert!(!rig.config.data_dir.exists());
+    assert_eq!(service.reporting().folder, None);
+
+    // Choosing the folder alone reports nothing.
+    service.set_enabled(claude, true).unwrap();
+    append(&rig.claude(), &[claude_line_now("msg_before", 1)]);
+    service.refresh();
+    wait_for("import", || requests(&service, claude) == 1);
+    service.set_report_folder(Some(&share)).unwrap();
+    for bad in ["", " Dana", "Da\nna"] {
+        let refused = service.set_reporting(true, bad, true);
+        assert_eq!(refused, Err(ServiceError::InvalidInput));
+    }
+    service.refresh();
+    pause();
+    assert!(!service.reporting().enabled);
+    assert_eq!(fs::read_dir(&share).unwrap().count(), 0);
+
+    pause();
+    service.set_reporting(true, "Dana Example", false).unwrap();
+    service.start_task("Synthetic task").unwrap();
+    pause();
+    append(&rig.claude(), &[claude_line_now("msg_task", 2)]);
+    pause();
+    service.stop_task().unwrap();
+    pause();
+    append(&rig.claude(), &[claude_line_now("msg_during", 4)]);
+    let has = |sums: &[(Option<&str>, u64)]| {
+        let all = reports(&share);
+        all.len() == 1 && reported(&all[0]) == sums
+    };
+    service.refresh();
+    wait_for("report", || has(&[(None, 6)]));
+    wait_for("status", || service.reporting().written_ms.is_some());
+    assert!(!service.reporting().failing);
+    // Tasks are reported only if the user allows it.
+    service.set_reporting(true, "Dana Example", true).unwrap();
+    wait_for("tasks", || has(&[(None, 4), (Some("Synthetic task"), 2)]));
+    let refused = service.set_report_folder(None);
+    assert_eq!(refused, Err(ServiceError::InvalidInput));
+
+    // The last report has everything until reporting was turned off.
+    pause();
+    append(&rig.claude(), &[claude_line_now("msg_last", 8)]);
+    pause();
+    service.set_reporting(false, "Dana Example", false).unwrap();
+    wait_for("last report", || has(&[(None, 14)]));
+    pause();
+    append(&rig.claude(), &[claude_line_now("msg_off", 16)]);
+    service.refresh();
+    wait_for("import", || requests(&service, claude) == 5);
+    drop(service);
+    assert!(has(&[(None, 14)]));
+
+    let service = rig.start();
+    pause();
+    service.set_reporting(true, "Dana Example", false).unwrap();
+    pause();
+    append(&rig.claude(), &[claude_line_now("msg_again", 32)]);
+    service.refresh();
+    wait_for("second period", || has(&[(None, 46)]));
+
+    // Nothing in the report leads back to the computer or the installation.
+    let text = fs::read_dir(&share).unwrap().flatten();
+    let text: String = text
+        .map(|f| fs::read_to_string(f.path()).unwrap())
+        .collect();
+    let profile = fs::read_to_string(rig.config.data_dir.join("profile.json")).unwrap();
+    let profile: Value = serde_json::from_str(&profile).unwrap();
+    let source = &profile["sources"]["claudeHistory"];
+    for private in [&profile["host"], &source["id"], &source["scope"]] {
+        assert!(!text.contains(private.as_str().unwrap()));
+    }
+    let user = rig.root.file_name().unwrap().to_str().unwrap();
+    assert!(!text.contains(CANARY) && !text.contains(user) && !text.contains("msg_"));
+
+    // Another folder gets a new report that has nothing from before.
+    let old = reports(&share)[0]["id"].clone();
+    service.set_reporting(false, "Dana Example", false).unwrap();
+    let other = rig.root.join("other");
+    fs::create_dir(&other).unwrap();
+    service.set_report_folder(Some(&other)).unwrap();
+    assert_eq!(service.reporting().name, "");
+    service.set_reporting(true, "Dana Example", false).unwrap();
+    wait_for("new folder", || reports(&other).len() == 1);
+    let new = &reports(&other)[0];
+    assert_ne!(new["id"], old);
+    assert_eq!(new["rows"], json!([]));
+    assert_eq!(reports(&share).len(), 1);
+}
+
+#[test]
+fn reports_are_added_up_by_person_and_a_lost_folder_stops_nothing_else() {
+    let (rig, second) = (Rig::new(), Rig::new());
+    let (share, claude) = (rig.share(), SourceName::ClaudeHistory);
+    let mut running = Vec::new();
+    for (rig, name, output) in [(&rig, "=Dana", 1), (&second, "=DANA", 2)] {
+        let service = rig.start();
+        service.set_enabled(claude, true).unwrap();
+        service.set_report_folder(Some(&share)).unwrap();
+        service.set_reporting(true, name, false).unwrap();
+        std::thread::sleep(Duration::from_millis(15));
+        append(&rig.claude(), &[claude_line_now("msg_one", output)]);
+        service.refresh();
+        running.push(service);
+    }
+    let sums = || -> Vec<_> {
+        reports(&share)
+            .iter()
+            .flat_map(|r| reported(r)[..].iter().map(|(_, n)| *n).collect::<Vec<_>>())
+            .collect()
+    };
+    wait_for("both reports", || sums().iter().sum::<u64>() == 3);
+    fs::write(
+        share.join(format!("tokenmeter-report-{}.json", Uuid::nil())),
+        "{}",
+    )
+    .unwrap();
+
+    let service = &running[0];
+    for days in [0, -1, 401, i64::MAX] {
+        let refused = service.company_report(days);
+        assert_eq!(refused.unwrap_err(), ServiceError::InvalidInput);
+    }
+    let company = service.company_report(1).unwrap();
+    assert_eq!((company.people.len(), company.unreadable), (1, 1));
+    let person = &company.people[0];
+    assert!(person.name.eq_ignore_ascii_case("=dana"));
+    assert_eq!((person.computers, person.rows.len()), (2, 1));
+    let row = &person.rows[0];
+    assert_eq!((row.usage.source, row.usage.requests), (claude, 2));
+    assert_eq!(row.usage.output.known.as_deref(), Some("3"));
+
+    let export = |format| {
+        let name = service.export_company_report(format, 1).unwrap();
+        assert!(name.starts_with("tokenmeter-company-"));
+        fs::read_to_string(rig.root.join("exports").join(name)).unwrap()
+    };
+    let csv = export(ExportFormat::Csv);
+    let lines: Vec<_> = csv.lines().collect();
+    assert_eq!(lines.len(), 2);
+    assert!(
+        lines[1]
+            .to_lowercase()
+            .contains(",\"'=dana\",,claudehistory,")
+    );
+    let columns = |line: &str| line.split(',').count();
+    assert_eq!(columns(lines[0]), columns(lines[1]));
+    let json: Value = serde_json::from_str(&export(ExportFormat::Json)).unwrap();
+    assert_eq!(json["unreadableReports"], 1);
+    assert_eq!(json["people"][0]["rows"][0]["counts"]["output"]["known"], 3);
+
+    // The network is gone. Everything else goes on.
+    fs::remove_dir_all(&share).unwrap();
+    append(&rig.claude(), &[claude_line_now("msg_two", 4)]);
+    service.refresh();
+    wait_for("failure", || service.reporting().failing);
+    wait_for("import", || requests(service, claude) == 2);
+    let gone = service.company_report(1).unwrap_err();
+    assert_eq!(gone, ServiceError::ReportFolder);
+    fs::create_dir(&share).unwrap();
+    service.refresh();
+    wait_for("recovery", || !service.reporting().failing && sums() == [5]);
+}
+
 #[test]
 fn a_listed_model_shows_what_its_requests_would_cost_through_the_api() {
     let rig = Rig::new();

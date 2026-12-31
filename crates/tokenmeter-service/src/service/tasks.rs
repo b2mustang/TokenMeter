@@ -1,14 +1,11 @@
 //! Tasks that the user starts and stops, with the usage recorded meanwhile.
+use tokenmeter_report::{LONGEST_NAME, is_label};
 use uuid::Uuid;
 
-use super::{
-    Service, ServiceError, State, cloud_assumptions, energy_views, is_label, lock, now_ms,
-};
+use super::{Service, ServiceError, State, cloud_assumptions, energy_views, lock, now_ms};
 use crate::export::{self, ExportFormat};
 use crate::profile::SourceName;
 use crate::view::{TaskView, UsageRow};
-
-pub(super) const LONGEST_NAME: usize = 80;
 
 impl State {
     fn task_views(&self) -> Result<Vec<TaskView>, ServiceError> {

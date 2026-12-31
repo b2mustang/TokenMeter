@@ -23,6 +23,8 @@ function service(replies: Replies = {}) {
     get_rates: () => synthetic.rates,
     get_preferences: () => synthetic.preferences,
     get_tasks: () => synthetic.tasks(),
+    get_reporting: () => synthetic.reporting,
+    get_company_report: () => synthetic.company(),
     ...replies,
   };
   vi.mocked(invoke).mockImplementation(async (command, input) => (all[command] ?? (() => null))(input as Arguments));
@@ -448,6 +450,98 @@ describe('tasks', () => {
   it('says when nothing can be recorded', async () => {
     await open({ get_overview: synthetic.emptyOverview, get_tasks: () => [] });
     expect(screen.getByText(/Every source is off, so nothing can be recorded yet/)).toBeDefined();
+  });
+});
+
+describe('company reports', () => {
+  const chosen = { ...synthetic.reporting, folder: 'S:/synthetic-share' };
+  const open = async (replies: Replies = {}) => {
+    service({ get_reporting: () => chosen, ...replies });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Company' }));
+  };
+  const table = (name: string) => within(screen.getByRole('region', { name }));
+  const cells = (name: string, row: RegExp) => within(table(name).getByRole('row', { name: row })).getAllByRole('cell').map(c => c.textContent);
+
+  it('starts under a name only after a folder was chosen', async () => {
+    let reporting = { ...synthetic.reporting };
+    service({
+      get_reporting: () => reporting,
+      choose_report_folder: () => { reporting = { ...chosen }; return true; },
+      set_reporting: input => { reporting = { ...reporting, ...input }; return null; },
+      forget_report_folder: () => { reporting = { ...synthetic.reporting }; return null; },
+    });
+    render(<App />);
+    await screen.findByText('Tokens by day');
+    expect(screen.queryByRole('button', { name: 'Company' })).toBeNull();
+    click('Settings');
+    expect(screen.queryByLabelText('Your name in the reports')).toBeNull();
+    click('Choose shared folder…');
+    const field = await screen.findByLabelText('Your name in the reports') as HTMLInputElement;
+    expect(screen.getByText('S:/synthetic-share')).toBeDefined();
+    expect(screen.getByText(/Reporting is off/)).toBeDefined();
+    expect(calls('set_reporting')).toEqual([]);
+    expect((screen.getByLabelText('Also report the names of my tasks') as HTMLInputElement).checked).toBe(false);
+    fireEvent.change(field, { target: { value: ' Dana Example ' } });
+    fireEvent.submit(field.closest('form')!);
+    await screen.findByText(/Reporting as Dana Example. The first report is on its way/);
+    expect(calls('set_reporting')).toEqual([{ enabled: true, name: 'Dana Example', includeTasks: false }]);
+    fireEvent.click(screen.getByLabelText('Also report the names of my tasks'));
+    await waitFor(() => expect(calls('set_reporting')[1]).toEqual({ enabled: true, name: 'Dana Example', includeTasks: true }));
+    // The last report still has to reach the old folder.
+    expect(screen.queryByRole('button', { name: 'Stop using this folder' })).toBeNull();
+    click('Stop reporting');
+    await screen.findByText(/Reporting is off/);
+    expect(calls('set_reporting')[2]).toEqual({ enabled: false, name: 'Dana Example', includeTasks: true });
+    click('Stop using this folder');
+    await screen.findByRole('button', { name: 'Choose shared folder…' });
+    expect(screen.queryByRole('button', { name: 'Company' })).toBeNull();
+  });
+
+  it('says when a report could not be saved', async () => {
+    service({ get_reporting: () => ({ ...chosen, enabled: true, name: 'Dana Example', failing: true, writtenMs: 0 }) });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Settings' }));
+    expect(screen.getByText(/The last report could not be saved/)).toBeDefined();
+  });
+
+  it('shows tokens by person, model and task', async () => {
+    await open({ export_company_report: () => 'synthetic-company.csv' });
+    await screen.findByRole('heading', { name: 'Usage by person' });
+    const people = table('Usage by person').getAllByRole('rowheader').map(h => h.textContent);
+    expect(people).toEqual(['Everyone3 people', 'Dana Example2 computers', 'Alex Example', 'Kim Example']);
+    expect(cells('Usage by person', /Everyone/).slice(0, 2)).toEqual(['46', '944,000']);
+    expect(cells('Usage by person', /Dana/).slice(0, 2)).toEqual(['34', '635,000']);
+    // A person without usage in this period is not the same as a person with zero tokens.
+    expect(cells('Usage by person', /Kim/).slice(0, 3)).toEqual(['0', '–', '–']);
+    expect(table('Models: Everyone').getAllByRole('rowheader').length).toBe(3);
+    click('Dana Example');
+    expect(table('Models: Dana Example').getAllByRole('rowheader').map(h => h.textContent)).toEqual(['synthetic-largeClaude Code', 'synthetic-local:8bOllama']);
+    expect(cells('Models: Dana Example', /large/)[0]).toBe('30');
+    expect(cells('Tasks: Dana Example', /login/).slice(0, 2)).toEqual(['14', '115,000']);
+    click('Kim Example');
+    expect(screen.getByText('No requests were reported in this period.')).toBeDefined();
+    expect(screen.queryByRole('region', { name: /^Tasks/ })).toBeNull();
+    click('Last 90 days');
+    await waitFor(() => expect(calls('get_company_report')).toEqual([{ days: 30 }, { days: 90 }]));
+    click('Export CSV');
+    await screen.findByText('Saved synthetic-company.csv in your Downloads folder.');
+    expect(calls('export_company_report')).toEqual([{ format: 'csv', days: 90 }]);
+  });
+
+  it('explains damaged reports, an empty folder and a lost network', async () => {
+    let reply: () => unknown = () => ({ ...synthetic.company(), unreadable: 2 });
+    await open({ get_company_report: () => reply() });
+    await screen.findByText(/2 reports could not be read and are left out/);
+    reply = () => ({ ...synthetic.company(), people: [] });
+    click('Read again');
+    await screen.findByText('No reports yet');
+    reply = () => Promise.reject('reportFolder');
+    click('Read again');
+    await screen.findByText(/cannot open the shared folder/);
+    // Old numbers do not stay behind as if they were current.
+    expect(screen.queryByText('No reports yet')).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Usage by person' })).toBeNull();
   });
 });
 

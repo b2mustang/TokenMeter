@@ -1,28 +1,32 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CloudEnergy } from './components/CloudEnergy';
+import { Company } from './components/Company';
 import { Filter, matches, type UsageFilter } from './components/Filter';
 import { Overview } from './components/Overview';
 import { Rates } from './components/Rates';
+import { Reporting } from './components/Reporting';
 import { Settings } from './components/Settings';
 import { Sources } from './components/Sources';
 import { Subscriptions } from './components/Subscriptions';
 import { RunningTask, Tasks } from './components/Tasks';
 import {
-  DesktopError, exportTasks, exportUsage, getAppStatus, getEnergy, getOverview, getPreferences, getRates, getTasks, getUsage, isTauri,
-  refreshSources, setPaused, type AppStatus, type Energy, type Overview as OverviewData, type Preferences, type Rate, type Task, type Usage,
+  DesktopError, exportCompanyReport, exportTasks, exportUsage, getAppStatus, getEnergy, getOverview, getPreferences, getRates, getReporting,
+  getTasks, getUsage, isTauri, refreshSources, setPaused,
+  type AppStatus, type Energy, type Overview as OverviewData, type Preferences, type Rate, type Reporting as ReportingData, type Task, type Usage,
 } from './lib/desktop';
-import { boundariesOf, plural, problemText, type Period } from './lib/format';
+import { boundariesOf, explain, plural, problemText, type Period } from './lib/format';
 
-type View = 'overview' | 'tasks' | 'sources' | 'rates' | 'settings';
-interface Data { period: Period; overview: OverviewData; usage: Usage; energy: Energy[]; rates: Rate[]; preferences: Preferences; tasks: Task[] | null }
+const views = { overview: 'Overview', tasks: 'Tasks', company: 'Company', sources: 'Sources', rates: 'Rates', settings: 'Settings' };
+type View = keyof typeof views;
+interface Data {
+  period: Period; overview: OverviewData; usage: Usage; energy: Energy[]; rates: Rate[]; preferences: Preferences; reporting: ReportingData;
+  tasks: Task[] | null;
+}
 
 // A long period takes more work to add up, and changes less.
 const POLL_MS = { day: 5_000, month: 30_000 };
 const periods: Period[] = [{ unit: 'day', count: 7 }, { unit: 'day', count: 30 }, { unit: 'day', count: 90 }, { unit: 'month', count: 12 }];
 
-const explain = (error: unknown) => error instanceof DesktopError && error.problem
-  ? problemText[error.problem]
-  : 'TokenMeter could not read its data. Try again.';
 const starting = (error: unknown) => error instanceof DesktopError && error.problem === 'notRunning';
 
 /** Names to choose from. Only cloud models have a list cost. */
@@ -31,11 +35,11 @@ const cloudModels = (usage: Usage) =>
 
 async function load(period: Period, withTasks: boolean): Promise<Data> {
   const boundaries = boundariesOf(period);
-  const [overview, usage, energy, rates, preferences, tasks] = await Promise.all([
-    getOverview(), getUsage(boundaries), getEnergy(boundaries), getRates(), getPreferences(),
+  const [overview, usage, energy, rates, preferences, reporting, tasks] = await Promise.all([
+    getOverview(), getUsage(boundaries), getEnergy(boundaries), getRates(), getPreferences(), getReporting(),
     withTasks ? getTasks() : null,
   ]);
-  return { period, overview, usage, energy, rates, preferences, tasks };
+  return { period, overview, usage, energy, rates, preferences, reporting, tasks };
 }
 
 function Desktop() {
@@ -98,15 +102,16 @@ function Desktop() {
   const paused = data?.overview.paused ?? false;
   const dated = data?.usage.rows.filter(row => row.bucket !== null) ?? [];
   const problem = data?.overview.problem;
+  const hasFolder = data?.reporting.folder != null;
   return <>
     <header className="brand">
       <span className="mark" aria-hidden="true"><i /><i /><i /></span>
       <h1>TokenMeter</h1>
       <nav aria-label="Views">
-        {(['overview', 'tasks', 'sources', 'rates', 'settings'] as const).map(name => <button
+        {(Object.keys(views) as View[]).filter(name => name !== 'company' || hasFolder).map(name => <button
           key={name} type="button" className="tab" aria-current={view === name ? 'page' : undefined}
           onClick={() => { setView(name); setNotice(null); }}
-        >{{ overview: 'Overview', tasks: 'Tasks', sources: 'Sources', rates: 'Rates', settings: 'Settings' }[name]}</button>)}
+        >{views[name]}</button>)}
       </nav>
       {data && <div className="actions">
         <button type="button" className="quiet" disabled={working} onClick={() => act(refreshSources)}>Refresh</button>
@@ -143,13 +148,17 @@ function Desktop() {
       tasks={data.tasks} collecting={data.overview.sources.some(s => s.state !== 'off')} working={working} act={act}
       onExport={format => void save(() => exportTasks(format))}
     />}
+    {hasFolder && view === 'company' && <Company working={working} onExport={(format, days) => void save(() => exportCompanyReport(format, days))} />}
     {data && view === 'sources' && <Sources sources={data.overview.sources} act={act} />}
     {data && view === 'rates' && <>
       <Subscriptions preferences={data.preferences} act={act} />
       <Rates rates={data.rates} act={act} />
       <CloudEnergy preferences={data.preferences} models={cloudModels(data.usage)} act={act} />
     </>}
-    {data && view === 'settings' && <Settings preferences={data.preferences} target={status?.buildTarget ?? ''} act={act} />}
+    {data && view === 'settings' && <>
+      <Settings preferences={data.preferences} target={status?.buildTarget ?? ''} act={act} />
+      <Reporting key={data.reporting.folder} reporting={data.reporting} working={working} act={act} />
+    </>}
     {status && <footer>TokenMeter {status.version}, {status.buildTarget}</footer>}
   </>;
 }

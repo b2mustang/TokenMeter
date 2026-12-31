@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use tokenmeter_core::energy::CloudEnergy;
 use tokenmeter_core::pricing::ListCost;
 use tokenmeter_core::usage_store::{MetricTotal, UsageGroup};
+use tokenmeter_report::{Cost, Count, Counts};
 use uuid::Uuid;
 
 use crate::allowance::AllowanceWindow;
@@ -134,6 +135,15 @@ impl From<&MetricTotal> for TotalView {
     }
 }
 
+impl From<&Count> for TotalView {
+    fn from(count: &Count) -> Self {
+        Self {
+            known: count.known.map(|n| n.to_string()),
+            unknown_events: count.unknown_requests as usize,
+        }
+    }
+}
+
 /// What requests would have cost through the API, at published list prices.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -154,6 +164,17 @@ impl From<&ListCost> for ListCostView {
             priced: cost.priced,
             at_least: cost.at_least,
             unpriced: cost.unpriced,
+        }
+    }
+}
+
+impl From<&Cost> for ListCostView {
+    fn from(cost: &Cost) -> Self {
+        Self {
+            nano_usd: cost.nano_usd.map(|n| n.to_string()),
+            priced: cost.priced as usize,
+            at_least: cost.at_least as usize,
+            unpriced: cost.unpriced as usize,
         }
     }
 }
@@ -242,6 +263,68 @@ impl UsageRow {
             cloud_energy: group.cloud_energy.as_ref().map(Into::into),
         }
     }
+
+    /// From a company report, which has no cloud energy.
+    pub(crate) fn reported(source: SourceName, model: Option<String>, counts: &Counts) -> Self {
+        Self {
+            source,
+            model,
+            bucket: Some(0),
+            requests: counts.requests as usize,
+            incomplete: counts.incomplete as usize,
+            excluded: counts.excluded as usize,
+            input: (&counts.input).into(),
+            output: (&counts.output).into(),
+            cache_read: (&counts.cache_read).into(),
+            cache_write: (&counts.cache_write).into(),
+            reasoning: (&counts.reasoning).into(),
+            total: (&counts.total).into(),
+            list_cost: counts.list_cost.as_ref().map(Into::into),
+            cloud_energy: None,
+        }
+    }
+}
+
+/// How this installation reports to the company, if at all.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportingView {
+    /// None until the user has chosen one. Reports are read from it as well.
+    pub folder: Option<String>,
+    pub name: String,
+    pub enabled: bool,
+    pub include_tasks: bool,
+    /// Since TokenMeter was started.
+    pub written_ms: Option<i64>,
+    pub failing: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanyRow {
+    pub task: Option<String>,
+    #[serde(flatten)]
+    pub usage: UsageRow,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersonView {
+    pub name: String,
+    pub computers: usize,
+    /// By the clock of the computer that reported last.
+    pub reported_at_ms: i64,
+    pub rows: Vec<CompanyRow>,
+}
+
+/// Every report in the shared folder. Anyone who can write there can change them.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanyView {
+    /// The first day in UTC, as YYYY-MM-DD.
+    pub from_day: String,
+    pub people: Vec<PersonView>,
+    pub unreadable: usize,
 }
 
 #[derive(Clone, Debug, Serialize)]

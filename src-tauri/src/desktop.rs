@@ -1,9 +1,10 @@
 //! Everything outside the window: closing it, the tray menu and notifications.
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use notify_rust::Notification;
-use tauri::{AppHandle, Manager, Runtime, Window, WindowEvent};
+use tauri::{AppHandle, Manager, Runtime, WebviewWindow, Window, WindowEvent};
 use tokenmeter_service::{AllowanceWindow, Service, ServiceError};
 
 const TICK: Duration = Duration::from_secs(1);
@@ -37,6 +38,23 @@ pub fn window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
     {
         api.prevent_close();
     }
+}
+
+/// Show the folder dialog of the system. None if the user closed it.
+pub async fn choose_folder<R: Runtime>(window: &WebviewWindow<R>) -> Option<PathBuf> {
+    let (sender, dialog) = tokio::sync::oneshot::channel();
+    let parent = window.clone();
+    // macOS and GTK allow dialogs only on the main thread. Waiting happens here.
+    window
+        .run_on_main_thread(move || {
+            let dialog = rfd::AsyncFileDialog::new()
+                .set_title("Choose the shared folder for company reports")
+                .set_parent(&parent);
+            let _ = sender.send(dialog.pick_folder());
+        })
+        .ok()?;
+    let folder = dialog.await.ok()?.await?;
+    Some(folder.path().to_owned())
 }
 
 /// `85% used. Resets in 2 h 10 min.`

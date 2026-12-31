@@ -1,0 +1,11 @@
+[package]
+name = "tokenmeter-report"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+time = "=0.3.55"
+uuid = { version = "=1.29.3", features = ["serde", "v4"] }

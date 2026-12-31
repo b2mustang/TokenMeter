@@ -1,6 +1,6 @@
 # User guide
 
-TokenMeter shows how many tokens your AI tools use, how much of an allowance is left, and what the electricity on this computer costs. Everything stays on your computer.
+TokenMeter shows how many tokens your AI tools use, how much of an allowance is left, and what the electricity on this computer costs. Everything stays on your computer unless you turn on [company reports](#company-reports).
 
 There is no release yet. To try it, build it as described in [Development](DEVELOPMENT.md). [What works where](COVERAGE_AND_SECURITY.md#what-works-where) lists what has been checked on each system.
 
@@ -87,6 +87,16 @@ Each task then shows its tokens, requests, models, running time and estimated AP
 - A task keeps running while TokenMeter is closed. Usage from logs is still counted afterwards. Ollama, LM Studio and power sensors are measured only while TokenMeter runs.
 - A request belongs to the task that runs when its answer ends. If you stop a task in the middle of an answer, that request is left out.
 - Deleting a task leaves the recorded usage alone. Deleting the history of a source also removes it from your tasks.
+
+## Company reports
+
+In a company with its own network, TokenMeter can save your token counts in a shared folder, and show the counts of everyone who does the same. It is off until you turn it on.
+
+1. Under **Settings**, choose **Choose shared folder…**.
+2. Enter your name as it should appear, and choose **Start reporting**. Tick **Also report the names of my tasks** only if others may see them.
+3. Open **Company** to see tokens by person, model and task.
+
+You can also read the reports without reporting yourself. [Company reports](COMPANY_REPORTS.md) lists what a report contains, who can read it and how to set up the folder.
 
 ## Background and alerts
 

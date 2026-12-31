@@ -1,4 +1,4 @@
-import type { CloudEnergy, ListCost, Problem, SourceName, Total } from './desktop';
+import { DesktopError, type CloudEnergy, type ListCost, type Problem, type SourceName, type Total } from './desktop';
 
 export const sourceLabels: Record<SourceName, string> = {
   claudeHistory: 'Claude Code',
@@ -24,7 +24,13 @@ export const problemText: Record<Problem, string> = {
   rateOrder: 'The start must be later than the start of the current rate, and not in the future.',
   export: 'TokenMeter could not save the file in your Downloads folder.',
   notification: 'The system did not accept the notification. Check that notifications are allowed for TokenMeter.',
+  reportFolder: 'TokenMeter cannot open the shared folder. Check the connection to it and that you may use it, then try again.',
 };
+
+/** What to tell the user about a failed command. Never the raw error. */
+export const explain = (error: unknown) => error instanceof DesktopError && error.problem
+  ? problemText[error.problem]
+  : 'TokenMeter could not read its data. Try again.';
 
 /** Local midnights: `days` complete buckets that end with today. */
 export function dayBoundaries(days: number, now = new Date()): number[] {

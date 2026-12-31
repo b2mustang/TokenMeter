@@ -7,6 +7,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 use time::OffsetDateTime;
+use tokenmeter_report::{Day, Folder, Row};
 
 use crate::profile::EnergyAssumption;
 use crate::service::ServiceError;
@@ -62,11 +63,11 @@ fn usage_columns(out: &mut String) {
     ] {
         let _ = write!(out, ",{name}_tokens,{name}_unknown_requests");
     }
-    out.push_str(
-        ",api_list_price_usd,api_price_at_least_requests,api_price_unknown_requests\
-         ,cloud_energy_assumed_low_wh,cloud_energy_assumed_high_wh,cloud_energy_unknown_requests",
-    );
+    out.push_str(",api_list_price_usd,api_price_at_least_requests,api_price_unknown_requests");
 }
+
+const CLOUD_COLUMNS: &str =
+    ",cloud_energy_assumed_low_wh,cloud_energy_assumed_high_wh,cloud_energy_unknown_requests";
 
 /// Source names are fixed, and model names allow only letters, digits and
 /// `_ - . / :`, so none needs quoting or can start a spreadsheet formula.
@@ -106,6 +107,10 @@ fn usage_cells(out: &mut String, row: &UsageRow) {
         }
         None => out.push_str(",,,"),
     }
+}
+
+/// The cells of `CLOUD_COLUMNS`.
+fn cloud_cells(out: &mut String, row: &UsageRow) {
     match &row.cloud_energy {
         Some(energy) if energy.estimated > 0 => {
             let low = billionths(&energy.low_nanowatt_hours);
@@ -122,6 +127,7 @@ fn usage_cells(out: &mut String, row: &UsageRow) {
 fn csv(view: &UsageView) -> String {
     let mut out = String::from("period_start_utc,period_end_utc,");
     usage_columns(&mut out);
+    out.push_str(CLOUD_COLUMNS);
     out.push_str("\r\n");
     for row in &view.rows {
         let (start, end) = row.bucket.map_or_else(Default::default, |b| {
@@ -129,6 +135,7 @@ fn csv(view: &UsageView) -> String {
         });
         let _ = write!(out, "{start},{end},");
         usage_cells(&mut out, row);
+        cloud_cells(&mut out, row);
         out.push_str("\r\n");
     }
     out
@@ -158,6 +165,7 @@ fn pretty(value: &serde_json::Value) -> Result<String, ServiceError> {
 fn tasks_csv(tasks: &[TaskView]) -> String {
     let mut out = String::from("task,started_utc,stopped_utc,periods,seconds,");
     usage_columns(&mut out);
+    out.push_str(CLOUD_COLUMNS);
     let empty = ",".repeat(out.bytes().filter(|b| *b == b',').count() - 5);
     out.push_str("\r\n");
     for task in tasks {
@@ -172,6 +180,7 @@ fn tasks_csv(tasks: &[TaskView]) -> String {
         for row in &task.rows {
             out.push_str(&start);
             usage_cells(&mut out, row);
+            cloud_cells(&mut out, row);
             out.push_str("\r\n");
         }
         if task.rows.is_empty() {
@@ -200,6 +209,45 @@ pub(crate) fn write_tasks(
         }))?,
     };
     save(directory, "tasks", format, &content, now_ms)
+}
+
+/// Save every report in the shared folder by day. `row` turns the counts of a
+/// report into the cells that all exports share.
+pub(crate) fn write_company(
+    directory: &Path,
+    format: ExportFormat,
+    folder: &Folder,
+    first: Day,
+    row: impl Fn(&Row) -> UsageRow,
+    now_ms: i64,
+) -> Result<String, ServiceError> {
+    let content = match format {
+        ExportFormat::Csv => {
+            let mut out = String::from("day_utc,person,task,");
+            usage_columns(&mut out);
+            out.push_str("\r\n");
+            for person in &folder.people {
+                let name = typed(&person.name);
+                for counts in &person.rows {
+                    let task = counts.task.as_deref().map(typed).unwrap_or_default();
+                    let _ = write!(out, "{},{name},{task},", counts.day);
+                    usage_cells(&mut out, &row(counts));
+                    out.push_str("\r\n");
+                }
+            }
+            out
+        }
+        ExportFormat::Json => pretty(&serde_json::json!({
+            "format": "tokenmeter-company",
+            "version": 1,
+            "exportedAt": utc(now_ms),
+            "note": "Each installation reports its own counts, by day in UTC, under the name entered there. TokenMeter cannot check them. A null count is unknown. listCost is an estimate at published API list prices, not a bill.",
+            "fromDay": first,
+            "unreadableReports": folder.unreadable,
+            "people": folder.people,
+        }))?,
+    };
+    save(directory, "company", format, &content, now_ms)
 }
 
 /// Write a new file and return its name. An existing file is never replaced.

@@ -135,6 +135,40 @@ pub struct Preferences {
     pub energy_assumptions: Vec<EnergyAssumption>,
 }
 
+/// The report for a company's closed network.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Reporting {
+    /// Random and used for nothing else, so a report cannot be linked to this
+    /// installation's other numbers.
+    pub id: Uuid,
+    pub folder: String,
+    /// Empty until the user enters one.
+    pub name: String,
+    pub include_tasks: bool,
+    /// When reporting was on. Usage from outside is never reported.
+    pub periods: Vec<(i64, Option<i64>)>,
+    /// Reporting was turned off, and the last report is not in the folder yet.
+    pub unsent: bool,
+}
+
+impl Reporting {
+    pub fn new(folder: String) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            folder,
+            name: String::new(),
+            include_tasks: false,
+            periods: Vec::new(),
+            unsent: false,
+        }
+    }
+
+    pub fn is_on(&self) -> bool {
+        self.periods.iter().any(|(_, end)| end.is_none())
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Profile {
@@ -147,6 +181,8 @@ pub(crate) struct Profile {
     /// Allowance windows that already alerted, and until when they stay silent.
     #[serde(default)]
     pub alerted: BTreeMap<String, i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reporting: Option<Reporting>,
 }
 
 pub(crate) fn hex(bytes: &[u8; 32]) -> String {
@@ -177,6 +213,7 @@ impl Profile {
             sources: BTreeMap::new(),
             preferences: Preferences::default(),
             alerted: BTreeMap::new(),
+            reporting: None,
         }
     }
 

@@ -20,6 +20,12 @@
     "allow-stop-task",
     "allow-delete-task",
     "allow-export-tasks",
+    "allow-get-reporting",
+    "allow-choose-report-folder",
+    "allow-forget-report-folder",
+    "allow-set-reporting",
+    "allow-get-company-report",
+    "allow-export-company-report",
     "allow-get-preferences",
     "allow-set-preferences",
     "allow-send-test-notification"

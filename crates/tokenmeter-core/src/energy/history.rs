@@ -121,7 +121,7 @@ impl Store {
         host: Uuid,
         periods: &[(i64, i64)],
     ) -> Result<Vec<EnergyGroup>, StoreError> {
-        check_periods(periods)?;
+        check_periods(periods.iter().copied())?;
         let mut sensors = BTreeMap::<Uuid, EnergyGroup>::new();
         for (start, end) in periods {
             for part in self.energy_breakdown(host, &[*start, *end])? {

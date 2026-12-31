@@ -1,7 +1,7 @@
 //! The headless application service behind the desktop: opt-in choices, a
 //! background collector and sanitized views. It writes nothing until the user
-//! turns on a first source, enters a rate or starts a task, and its callers cannot supply file
-//! paths.
+//! chooses something that has to be kept. The only path that a caller supplies is
+//! the shared folder for company reports.
 mod allowance;
 mod export;
 mod logs;
@@ -17,7 +17,7 @@ pub use secrets::{OsSecrets, SecretStore, SecretUnavailable};
 pub use service::{Config, Service, ServiceError};
 pub use tokenmeter_codex::limits::CodexSearch;
 pub use view::{
-    CostView, EnergyView, GatewayView, LimitView, Overview, QuickView, QuotaSetup, RateInput,
-    RateSeriesName, RateView, RunningTask, SensorView, SourceState, SourceView, TaskView, TaxName,
-    TotalView, UsageRow, UsageView,
+    CompanyRow, CompanyView, CostView, EnergyView, GatewayView, LimitView, Overview, PersonView,
+    QuickView, QuotaSetup, RateInput, RateSeriesName, RateView, ReportingView, RunningTask,
+    SensorView, SourceState, SourceView, TaskView, TaxName, TotalView, UsageRow, UsageView,
 };

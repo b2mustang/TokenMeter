@@ -89,6 +89,29 @@ export function tasks(now = Date.now()) {
   ];
 }
 
+export const reporting = {
+  folder: null as string | null, name: '', enabled: false, includeTasks: false, writtenMs: null as number | null, failing: false,
+};
+
+export function company(now = Date.now()) {
+  const task = (name: string | null, usage: ReturnType<typeof row>) => ({ ...usage, task: name });
+  return {
+    fromDay: '2026-01-01', unreadable: 0,
+    people: [
+      { name: 'Alex Example', computers: 1, reportedAtMs: now - 600_000, rows: [task(null, row('codexHistory', 'synthetic-code', 0, 12, 300_000, 9_000))] },
+      {
+        name: 'Dana Example', computers: 2, reportedAtMs: now - 7_200_000,
+        rows: [
+          task(null, row('claudeHistory', 'synthetic-large', 0, 20, 500_000, 20_000)),
+          task('Fix the login page', row('claudeHistory', 'synthetic-large', 0, 10, 100_000, 5_000)),
+          task('Fix the login page', row('ollama', 'synthetic-local:8b', 0, 4, 9_000, 1_000)),
+        ],
+      },
+      { name: 'Kim Example', computers: 1, reportedAtMs: now - 86_400_000, rows: [] },
+    ],
+  };
+}
+
 export const rates = [
   { series: 'local', currency: 'USD', microsPerKwh: '150000', fromMs: Date.UTC(2026, 0, 5), taxes: 'included' },
 ];

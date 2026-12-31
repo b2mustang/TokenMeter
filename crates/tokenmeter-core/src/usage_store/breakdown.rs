@@ -40,9 +40,11 @@ pub(crate) fn check_boundaries(boundaries: &[i64]) -> Result<(i64, i64), StoreEr
 }
 
 /// Periods with a length, in order and without overlap.
-pub(crate) fn check_periods(periods: &[(i64, i64)]) -> Result<(), StoreError> {
-    let ordered = periods.is_sorted_by(|a, b| a.1 <= b.0);
-    match ordered && periods.iter().all(|(start, end)| start < end) {
+pub(crate) fn check_periods(
+    periods: impl Iterator<Item = (i64, i64)> + Clone,
+) -> Result<(), StoreError> {
+    let ordered = periods.clone().is_sorted_by(|a, b| a.1 <= b.0);
+    match ordered && periods.into_iter().all(|(start, end)| start < end) {
         true => Ok(()),
         false => Err(StoreError::Invalid),
     }
@@ -97,12 +99,25 @@ impl Store {
         periods: &[(i64, i64)],
         cloud: &[CloudAssumption],
     ) -> Result<Vec<UsageGroup>, StoreError> {
-        check_periods(periods)?;
+        let ranges: Vec<_> = periods.iter().map(|period| (*period, 0)).collect();
+        self.usage_in_ranges(scope, host, &ranges, cloud)
+    }
+
+    /// Like `usage_in_periods`, with a bucket for each period. Several periods
+    /// can share one.
+    pub fn usage_in_ranges(
+        &self,
+        scope: Uuid,
+        host: Uuid,
+        ranges: &[((i64, i64), usize)],
+        cloud: &[CloudAssumption],
+    ) -> Result<Vec<UsageGroup>, StoreError> {
+        check_periods(ranges.iter().map(|(period, _)| *period))?;
         let cloud = CloudEstimator::new(&self.conn, cloud)?;
         let mut groups = Groups::new();
-        for range in periods {
-            self.group_usage(&mut groups, &cloud, (scope, host), *range, false, |_| {
-                Some(0)
+        for (period, bucket) in ranges {
+            self.group_usage(&mut groups, &cloud, (scope, host), *period, false, |_| {
+                Some(*bucket)
             })?;
         }
         Ok(finish(groups))

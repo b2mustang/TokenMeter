@@ -9,6 +9,7 @@ tokenmeter-core = { path = "../tokenmeter-core" }
 tokenmeter-claude = { path = "../tokenmeter-claude" }
 tokenmeter-codex = { path = "../tokenmeter-codex" }
 tokenmeter-gateway = { path = "../tokenmeter-gateway" }
+tokenmeter-report = { path = "../tokenmeter-report" }
 tokenmeter-telemetry = { path = "../tokenmeter-telemetry" }
 serde.workspace = true
 serde_json.workspace = true

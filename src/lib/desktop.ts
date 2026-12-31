@@ -4,7 +4,7 @@ import { count, flag, instant, list, nullable, oneOf, record, text, whole, type 
 export { isTauri };
 
 const sourceName = oneOf('claudeHistory', 'claudeQuota', 'codexHistory', 'codexQuota', 'ollama', 'lmStudio', 'telemetry');
-const problem = oneOf('profile', 'secretStore', 'inUse', 'storage', 'busy', 'random', 'invalidInput', 'notRunning', 'rateOrder', 'export', 'notification');
+const problem = oneOf('profile', 'secretStore', 'inUse', 'storage', 'busy', 'random', 'invalidInput', 'notRunning', 'rateOrder', 'export', 'notification', 'reportFolder');
 
 const appStatus = record({ appName: oneOf('TokenMeter'), version: text, buildTarget: text });
 
@@ -54,12 +54,13 @@ const cloudEnergy = nullable(record({
   lowNanowattHours: whole, highNanowattHours: whole, estimated: count, leftOut: count,
   costs: list(record({ currency: text, lowMicros: whole, highMicros: whole })), withoutRate: count,
 }));
-const usageRow = record({
+const usageFields = {
   source: sourceName, model: nullable(text), bucket: nullable(count),
   requests: count, incomplete: count, excluded: count,
   input: total, output: total, cacheRead: total, cacheWrite: total, reasoning: total, total,
   listCost, cloudEnergy,
-});
+};
+const usageRow = record(usageFields);
 const usage = record({ boundaries: list(instant), pricesCheckedOn: text, rows: list(usageRow) });
 
 const energy = list(record({
@@ -74,6 +75,15 @@ const tasks = list(record({
   id: text, name: text, running: flag, startedMs: instant, stoppedMs: nullable(instant),
   periods: count, seconds: count, rows: list(usageRow), energy,
 }));
+
+const reporting = record({
+  folder: nullable(text), name: text, enabled: flag, includeTasks: flag, writtenMs: nullable(instant), failing: flag,
+});
+const companyRow = record({ ...usageFields, task: nullable(text) });
+const company = record({
+  fromDay: text, unreadable: count,
+  people: list(record({ name: text, computers: count, reportedAtMs: instant, rows: list(companyRow) })),
+});
 
 const rates = list(record({
   series: oneOf('local', 'cloud'), currency: text, microsPerKwh: whole, fromMs: instant,
@@ -99,6 +109,9 @@ export type UsageRow = Shape<typeof usageRow>;
 export type Usage = Shape<typeof usage>;
 export type Energy = Shape<typeof energy>[number];
 export type Task = Shape<typeof tasks>[number];
+export type Reporting = Shape<typeof reporting>;
+export type Company = Shape<typeof company>;
+export type CompanyRow = Shape<typeof companyRow>;
 export type Rate = Shape<typeof rates>[number];
 export type Preferences = Shape<typeof preferences>;
 export type Subscription = Shape<typeof subscription>;
@@ -151,6 +164,13 @@ export const startTask = (name: string) => call('start_task', nothing, { name })
 export const stopTask = () => call('stop_task', nothing);
 export const deleteTask = (task: string) => call('delete_task', nothing, { task });
 export const exportTasks = (format: 'csv' | 'json') => call('export_tasks', text, { format });
+export const getReporting = () => call('get_reporting', reporting);
+/** False if the user closed the dialog without a choice. */
+export const chooseReportFolder = () => call('choose_report_folder', flag);
+export const forgetReportFolder = () => call('forget_report_folder', nothing);
+export const setReporting = (enabled: boolean, name: string, includeTasks: boolean) => call('set_reporting', nothing, { enabled, name, includeTasks });
+export const getCompanyReport = (days: number) => call('get_company_report', company, { days });
+export const exportCompanyReport = (format: 'csv' | 'json', days: number) => call('export_company_report', text, { format, days });
 export const getPreferences = () => call('get_preferences', preferences);
 export const setPreferences = (preferences: Preferences) => call('set_preferences', nothing, { preferences });
 export const sendTestNotification = () => call('send_test_notification', nothing);

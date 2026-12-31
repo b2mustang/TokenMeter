@@ -145,6 +145,16 @@ fn a_task_counts_only_what_was_recorded_in_its_periods() {
     };
     assert_eq!(output(&[(100, 200)]), Some(2 + 4));
     assert_eq!(output(&[(100, 200), (300, 400)]), Some(2 + 4 + 16 + 32));
+    // Each period can have its own bucket, and two of them can share one.
+    let ranges = [((99, 100), 7), ((100, 200), 3), ((200, 400), 7)];
+    let groups = db.usage_in_ranges(scope, host, &ranges, &[]).unwrap();
+    let sums: Vec<_> = (groups.iter())
+        .map(|g| (g.bucket, g.summary.output.known_sum))
+        .collect();
+    assert_eq!(
+        sums,
+        [(Some(3), Some(2 + 4)), (Some(7), Some(1 + 8 + 16 + 32))]
+    );
     // Periods that touch count nothing twice.
     assert_eq!(output(&[(100, 199), (199, 201)]), Some(2 + 4 + 8));
     assert_eq!(output(&[(500, 600)]), None);

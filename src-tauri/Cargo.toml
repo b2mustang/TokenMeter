@@ -11,6 +11,9 @@ tokenmeter-core = { path = "../crates/tokenmeter-core" }
 tokenmeter-claude = { path = "../crates/tokenmeter-claude" }
 tokenmeter-service = { path = "../crates/tokenmeter-service" }
 uuid = { version = "=1.29.3", features = ["serde", "v4"] }
+# Its folder dialog. On Linux this uses the GTK that the window already needs.
+rfd = { version = "=0.18.0", default-features = false, features = ["gtk3"] }
+tokio = { version = "=1.54.1", features = ["sync"] }
 
 # On Linux this uses the D-Bus library that the credential store already needs.
 notify-rust = { version = "=4.19.1", default-features = false, features = ["d"] }
