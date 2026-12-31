@@ -12,36 +12,62 @@ The same program can also count what people use on the company's own Ollama or L
 
 ## Set it up
 
-There is no package yet. Build the program on the system on which it will run, as described in [Development](DEVELOPMENT.md):
+There are packages for Windows x64 and for Ubuntu 22.04 or later (x64). None is published yet, so build it as described in [Development](DEVELOPMENT.md#package-of-the-server). The packages are not signed.
+
+After the installation the server does not run, and nothing in the firewall is changed. Set it up on purpose:
+
+### Windows
+
+1. Run `TokenMeter-Server_0.1.0_x64-setup.exe`. It needs an administrator.
+2. Open PowerShell as administrator and set the server up. The address is the name or IP address by which the other computers reach this one:
+
+   ```powershell
+   cd "C:\Program Files\TokenMeter Server"
+   .\tokenmeter-server setup "C:\ProgramData\TokenMeter Server" --address reports.example.internal
+   ```
+
+3. Add the people. The program shows each connection code once:
+
+   ```powershell
+   .\tokenmeter-server add "C:\ProgramData\TokenMeter Server" "Dana Example"
+   .\tokenmeter-server add "C:\ProgramData\TokenMeter Server" "Kim Example" --reader
+   ```
+
+4. Start the service, now and with the computer:
+
+   ```powershell
+   Set-Service TokenMeterServer -StartupType Automatic
+   Start-Service TokenMeterServer
+   ```
+
+5. Allow connections from your network:
+
+   ```powershell
+   New-NetFirewallRule -DisplayName "TokenMeter Server" -Direction Inbound -Protocol TCP -LocalPort 47800 -Profile Domain,Private
+   ```
+
+### Linux
 
 ```sh
-cargo build --release --locked -p tokenmeter-server
+sudo apt install ./tokenmeter-server_0.1.0_amd64.deb
+sudo tokenmeter-server setup /var/lib/tokenmeter-server --address reports.example.internal
+sudo tokenmeter-server add /var/lib/tokenmeter-server "Dana Example"
+sudo tokenmeter-server add /var/lib/tokenmeter-server "Kim Example" --reader
+sudo systemctl enable --now tokenmeter-server
 ```
 
-1. Set up a server in a new folder. The address is the name or IP address by which the other computers reach this one:
+Then allow incoming TCP connections to port 47800 from your network.
 
-   ```sh
-   tokenmeter-server setup /srv/tokenmeter --address reports.example.internal
-   ```
+### On every system
 
-2. On Windows, first create the folder and let only administrators and the server's account open it. On Linux and macOS the program does this itself.
-3. Allow incoming TCP connections to port 47800 from your network. `--port` and `--listen` choose another port and the address to listen on.
-4. Start it, and let your system start it with the computer:
+- `--port` and `--listen` in `setup` choose another port and the address to listen on.
+- Give each code to its person in a protected way. They enter it in TokenMeter under **Settings**, **Company reports**, and choose **Start reporting**. People with `--reader` then have a **Company** page.
+- If the service does not start, run `tokenmeter-server run <folder>` as administrator to see the reason. On Linux, `journalctl -u tokenmeter-server` also shows it.
+- On other systems, such as macOS, build the program with `cargo build --release --locked -p tokenmeter-server` and let the system start `tokenmeter-server run <folder>`.
 
-   ```sh
-   tokenmeter-server run /srv/tokenmeter
-   ```
+### Update and remove
 
-5. Add each person. The program shows a connection code once:
-
-   ```sh
-   tokenmeter-server add /srv/tokenmeter "Dana Example"
-   tokenmeter-server add /srv/tokenmeter "Kim Example" --reader
-   ```
-
-6. Give each code to its person in a protected way. They enter it in TokenMeter under **Settings**, **Company reports**, and choose **Start reporting**.
-
-People with `--reader` then have a **Company** page.
+To update, install the new package. A running server stops for a moment and starts again. Removing the package keeps the names, keys and reports in the server's folder. Delete the folder yourself if you no longer need it. On Linux, `sudo apt purge tokenmeter-server` deletes it too.
 
 ## Manage people
 
@@ -63,6 +89,7 @@ One code works on several computers of the same person, up to 20.
 - The server replaces the name and the time in a report with its own. It keeps the reports of each key apart.
 - Reports are checked as strictly as files in a shared folder. The size of a report, the reports of a person, the connections and the time for each are limited.
 - The server keeps no log of names, addresses or requests.
+- As a service it has an own account with few rights: `NT SERVICE\TokenMeterServer` on Windows, `tokenmeter-server` on Linux. Only this account and administrators can open its folder. On Linux the service also cannot change the rest of the system or read home folders.
 
 What this does not do:
 
@@ -95,4 +122,6 @@ For other programs. All need `Authorization: Bearer <key>`, and the client has t
 
 Automated tests run the server and TokenMeter over TLS on one computer, with made-up reports: a foreign name, another certificate, missing, replaced and removed keys, a person without the reader right, a connection without TLS, too many computers and the command line.
 
-Not checked yet: use between several real computers, many people at once, and running as a service of each system.
+On GitHub's Windows and Ubuntu machines, each build also installs the package, sets the server up, uses it as a service, updates it and removes it.
+
+Not checked yet: use between several real computers, many people at once, and other versions of Windows and Linux.

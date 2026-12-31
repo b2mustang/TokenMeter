@@ -1,0 +1,42 @@
+[Unit]
+Description=TokenMeter report server
+Documentation=https://github.com/b2mustang/TokenMeter/blob/main/docs/REPORT_SERVER.md
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Service]
+ExecStart=/usr/bin/tokenmeter-server run /var/lib/tokenmeter-server
+User=tokenmeter-server
+Group=tokenmeter-server
+Restart=on-failure
+RestartSec=10
+
+# It needs its own folder, the network and a certificate that it may read.
+StateDirectory=tokenmeter-server
+StateDirectoryMode=0700
+UMask=0077
+CapabilityBoundingSet=
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectSystem=strict
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

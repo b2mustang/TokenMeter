@@ -1,0 +1,15 @@
+#!/bin/sh
+set -e
+if [ "$1" = configure ]; then
+    if ! getent passwd tokenmeter-server > /dev/null; then
+        adduser --system --group --quiet --home /var/lib/tokenmeter-server --no-create-home tokenmeter-server
+    fi
+    if [ ! -e /var/lib/tokenmeter-server ]; then
+        install -d -m 0700 -o tokenmeter-server -g tokenmeter-server /var/lib/tokenmeter-server
+    fi
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload
+        # Only a server that already runs. A new one waits for its administrator.
+        systemctl try-restart tokenmeter-server.service
+    fi
+fi

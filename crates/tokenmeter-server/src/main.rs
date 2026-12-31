@@ -1,4 +1,8 @@
 //! The command line of the server.
+#[cfg(windows)]
+mod service;
+
+use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::Path;
 use std::process::ExitCode;
@@ -211,6 +215,24 @@ async fn stopped() {
 }
 
 fn run(folder: &Path) -> Result<(), Failure> {
+    let ready = |server: &Server, models: Option<&(ModelServer, Protection)>| {
+        println!("Accepting reports on {}.", server.address());
+        if let Some((models, protection)) = models {
+            println!("Passing on requests to the models on {}.", models.address());
+            if *protection == Protection::None {
+                println!("{UNPROTECTED}");
+            }
+        }
+    };
+    Ok(serve(folder, ready, stopped())?)
+}
+
+/// Run both parts until `stop`. `ready` follows when both accept connections.
+fn serve(
+    folder: &Path,
+    ready: impl FnOnce(&Server, Option<&(ModelServer, Protection)>),
+    stop: impl Future<Output = ()>,
+) -> Result<(), ServerError> {
     let data = Data::open(folder)?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -218,21 +240,18 @@ fn run(folder: &Path) -> Result<(), Failure> {
     runtime.map_err(|_| ServerError::Storage)?.block_on(async {
         let server = Server::start(data.clone()).await?;
         let models = match data.models() {
-            Some(settings) => Some(ModelServer::start(data.clone(), settings).await?),
+            Some(settings) => {
+                let models = ModelServer::start(data.clone(), settings).await?;
+                Some((models, settings.protection.clone()))
+            }
             None => None,
         };
-        println!("Accepting reports on {}.", server.address());
-        if let Some((models, settings)) = models.as_ref().zip(data.models()) {
-            println!("Passing on requests to the models on {}.", models.address());
-            if settings.protection == Protection::None {
-                println!("{UNPROTECTED}");
-            }
-        }
+        ready(&server, models.as_ref());
         tokio::select! {
             () = server.wait() => {}
-            () = stopped() => {}
+            () = stop => {}
         }
-        if let Some(models) = models {
+        if let Some((models, _)) = models {
             models.stop().await;
         }
         Ok(())
@@ -253,6 +272,9 @@ fn execute(arguments: &[&str]) -> Result<(), Failure> {
         }
         ["list", folder] => list(Path::new(folder)),
         ["run", folder] => run(Path::new(folder)),
+        // Only Windows itself can start it this way, so the usage leaves it out.
+        #[cfg(windows)]
+        ["service", _] if service::run() => Ok(()),
         _ => Err(Failure::Usage),
     }
 }

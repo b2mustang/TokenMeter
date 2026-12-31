@@ -8,20 +8,20 @@ It is an optional part of the [report server](REPORT_SERVER.md), so set that up 
 
 1. Run `tokenmeter-server` on the same computer as Ollama or LM Studio.
 2. Let Ollama or LM Studio accept connections only from this computer. Otherwise people can use it without being counted. In Ollama, remove `OLLAMA_HOST` or set it to `127.0.0.1`. In LM Studio, turn off serving on the local network.
-3. Get a certificate and its private key as PEM files for the name of this computer. The other computers have to trust it, so it usually comes from the company's own certificate authority. Only the server's account and administrators may read the private key.
-4. Turn it on:
+3. Get a certificate and its private key as PEM files for the name of this computer. The other computers have to trust it, so it usually comes from the company's own certificate authority. Only administrators and the server's account may read the private key. The simplest place is the server's folder. On Linux, a service cannot read files in home folders, and `sudo chown tokenmeter-server` gives it the key.
+4. Turn it on. Replace the folder and the files with yours:
 
    ```sh
-   tokenmeter-server models /srv/tokenmeter --provider ollama --certificate /etc/ssl/models.pem --key /etc/ssl/models-key.pem
+   sudo tokenmeter-server models /var/lib/tokenmeter-server --provider ollama --certificate /etc/ssl/models.pem --key /etc/ssl/models-key.pem
    ```
 
    For LM Studio use `--provider lmstudio`. The command shows the address for the tools.
 5. Allow incoming TCP connections to port 47801 from your network. `--port` and `--listen` choose another port and the address to listen on. `--model-port` is needed if Ollama does not use port 11434, or LM Studio not port 1234.
-6. Start `tokenmeter-server run` again.
+6. Restart the server: `Restart-Service TokenMeterServer` on Windows, `sudo systemctl restart tokenmeter-server` on Linux.
 7. Give each person a key. It is shown once:
 
    ```sh
-   tokenmeter-server add /srv/tokenmeter "Dana Example" --models
+   sudo tokenmeter-server add /var/lib/tokenmeter-server "Dana Example" --models
    ```
 
 `tokenmeter-server models <folder> --off` turns it off after the next start.
@@ -72,7 +72,7 @@ The key for the model server and the connection code for reports are different a
 - Requests go only to the one port on this computer.
 - A request can have up to 64 MiB, and 256 requests can run at the same time. There is no limit for each person.
 
-After the certificate is renewed, start the program again.
+After the certificate is renewed, restart the server.
 
 ## What has been checked
 

@@ -247,7 +247,14 @@ fn the_command_line_sets_up_a_server_and_manages_people() {
     let listed = program(&["list", folder]).1;
     let expected = "Alex Example: no access\nDana Example: reports, reads everyone\n";
     assert_eq!(listed.replace("\r\n", "\n"), expected);
-    for wrong in [&[][..], &["run"], &["add", folder], &["setup", folder]] {
+    // The last one works only when Windows starts the program as a service.
+    for wrong in [
+        &[][..],
+        &["run"],
+        &["add", folder],
+        &["setup", folder],
+        &["service", folder],
+    ] {
         let (status, text) = program(wrong);
         assert_eq!(status, Some(2));
         assert!(text.contains("tokenmeter-server setup"));

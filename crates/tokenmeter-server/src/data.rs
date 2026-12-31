@@ -183,7 +183,40 @@ fn private_file(path: &Path) -> io::Result<File> {
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(path)
+    let file = options.open(path)?;
+    #[cfg(unix)]
+    hand_over(&file.metadata()?, path, |user, group| {
+        std::os::unix::fs::fchown(&file, Some(user), Some(group))
+    })?;
+    Ok(file)
+}
+
+/// An administrator may run a command for a server that has an own account. What
+/// root creates then belongs to the owner of the folder, or the server could not
+/// read it. Only for something that this process has just created.
+#[cfg(unix)]
+fn hand_over(
+    created: &fs::Metadata,
+    path: &Path,
+    give: impl FnOnce(u32, u32) -> io::Result<()>,
+) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let owner = fs::metadata(folder)?;
+    if created.uid() != 0 || owner.uid() == 0 {
+        return Ok(());
+    }
+    give(owner.uid(), owner.gid())
+}
+
+/// A folder inside the folder of a server.
+fn private_subfolder(path: &Path) -> io::Result<()> {
+    private_folder(path)?;
+    #[cfg(unix)]
+    hand_over(&fs::symlink_metadata(path)?, path, |user, group| {
+        std::os::unix::fs::lchown(path, Some(user), Some(group))
+    })?;
+    Ok(())
 }
 
 fn private_folder(path: &Path) -> io::Result<()> {
@@ -237,7 +270,7 @@ impl Data {
             Err(error) if error.kind() == io::ErrorKind::NotFound => private_folder(folder)?,
             Err(_) => return Err(ServerError::Storage),
         }
-        private_folder(&folder.join(REPORTS))?;
+        private_subfolder(&folder.join(REPORTS))?;
         // The name in the certificate means nothing. A code names its digest.
         let own = rcgen::generate_simple_self_signed(["tokenmeter-server".to_owned()]);
         let own = own.map_err(|_| ServerError::Random)?;
@@ -341,9 +374,13 @@ impl Data {
         &self,
         work: impl FnOnce(&mut Vec<Person>) -> Result<T, ServerError>,
     ) -> Result<T, ServerError> {
-        let mut options = OpenOptions::new();
-        let lock = options.write(true).create(true).truncate(false);
-        let lock = lock.open(self.folder.join(LOCK))?;
+        let path = self.folder.join(LOCK);
+        let lock = match private_file(&path) {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                OpenOptions::new().write(true).open(&path)?
+            }
+            created => created?,
+        };
         lock.lock()?;
         let mut people = self.people()?;
         let result = work(&mut people)?;

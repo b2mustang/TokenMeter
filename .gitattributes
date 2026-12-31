@@ -1,3 +1,8 @@
 # Schema checksums must be identical on all native targets.
 crates/tokenmeter-core/migrations/*.sql text eol=lf
 *.zst binary
+# Debian runs these files as they are.
+packaging/server/postinst text eol=lf
+packaging/server/postrm text eol=lf
+packaging/server/prerm text eol=lf
+packaging/server/tokenmeter-server.service text eol=lf

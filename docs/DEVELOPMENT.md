@@ -66,6 +66,21 @@ CI runs frontend and Rust checks before packaging on `windows-2025`, `ubuntu-22.
 
 For an installation smoke test, record the run, package hash, OS build, native architecture and WebView version. Install the package in a test account, launch it, read the version and target, turn a source on and off, use the window with the keyboard, close it, relaunch and uninstall. Check the Linux window in a session without a tray. Follow local OS policy for internal unsigned packages. If policy blocks installation, record that result and leave OS security settings enabled. Report native package evidence and manual runtime results separately in the PR. See [T13 and the other release gates](TEST_PLAN.md).
 
+### Package of the server
+
+`tokenmeter-server` has packages for Windows x64 and Ubuntu x64. Build it natively:
+
+```sh
+# Windows x64, after the package of the desktop, which downloads NSIS
+cargo build --release --locked --target x86_64-pc-windows-msvc -p tokenmeter-server
+python packaging/server/build.py x86_64-pc-windows-msvc
+# Linux x64
+cargo build --release --locked --target x86_64-unknown-linux-gnu -p tokenmeter-server
+python3 packaging/server/build.py x86_64-unknown-linux-gnu
+```
+
+The package is in `target/<rust-target>/release/bundle/server/`. `packaging/server/` has the installer script, the systemd unit, the scripts of the Debian package and the notices. CI builds both and runs `.github/scripts/smoke_server.py`, which installs a service and therefore refuses to run anywhere else.
+
 ## Source and permission boundaries
 
 The local main window can call twenty-seven commands, listed in `src-tauri/build.rs` and `src-tauri/capabilities/default.json`. They return the build information and sanitized views, and change the user's own choices: sources, pause, rates, tasks, subscription amounts, cloud energy assumptions, company reports, exports, deletion, background use and alerts. One command shows a fixed test notification. No command accepts a file path, a network address or free text, apart from prices, currency codes and the connection code of a report server, which are parsed strictly, and short labels: the name of a task or a subscription, the name in company reports, and the model and source of an energy assumption. Their length and characters are limited. Errors are fixed codes. The production page uses bundled assets, a restrictive CSP and a capability scoped to that window. Development uses a separate CSP for the loopback server. The window checks the form of every reply and shows an error for anything else.
@@ -84,6 +99,6 @@ Register a consented source before recording usage or quota. The caller owns the
 
 The tests exercise synthetic provider mappings and energy arithmetic. Production adapters must validate their source versions, account binding and freshness. Project aliases are opt-in. The product defaults for refresh and retention, and historical rate corrections, still require decisions. The desktop creates no database until the user turns on a source or enters a rate.
 
-The packager includes `THIRD-PARTY-NOTICES.txt` and the Rust toolchain's compressed `COPYRIGHT-library.html` (`RUST-STD-NOTICES.html.gz`). When changing a lockfile, review the native dependency graph for all three targets, the frontend runtime packages and any installer components. `python .github/scripts/check_notices.py TARGET...` fails if a linked crate has no entry, and CI runs it for each target. The initial inventory used cargo-about 0.9.3 with the production `custom-protocol` feature and development dependencies excluded. Retain exact license and notice text from the locked archives or their recorded upstream revisions. Refresh the standard-library notice from the pinned Rust toolchain when updating Rust. Run `npm audit` and `python .github/scripts/check_advisories.py` against the updated locks and record the result in [Coverage, security and license review](COVERAGE_AND_SECURITY.md#dependencies). The script sends the public names and versions of the crates to the OSV database and fails if a linked crate has a published vulnerability. It is not part of CI, because a new advisory would then stop unrelated changes.
+The packager includes `THIRD-PARTY-NOTICES.txt` and the Rust toolchain's compressed `COPYRIGHT-library.html` (`RUST-STD-NOTICES.html.gz`). When changing a lockfile, review the native dependency graph for all three targets, the frontend runtime packages and any installer components. `python .github/scripts/check_notices.py TARGET...` fails if a crate that the desktop or the server links has no entry, and CI runs it for each target. The initial inventory used cargo-about 0.9.3 with the production `custom-protocol` feature and development dependencies excluded. Retain exact license and notice text from the locked archives or their recorded upstream revisions. Refresh the standard-library notice from the pinned Rust toolchain when updating Rust. Run `npm audit` and `python .github/scripts/check_advisories.py` against the updated locks and record the result in [Coverage, security and license review](COVERAGE_AND_SECURITY.md#dependencies). The script sends the public names and versions of the crates to the OSV database and fails if a linked crate has a published vulnerability. It is not part of CI, because a new advisory would then stop unrelated changes.
 
 TokenMeter's own license decision remains with the owner. Consult [ADR-001](ADR-001-SELECTIVE-REUSE.md) and [TM-011](https://github.com/b2mustang/TokenMeter/issues/11) before proposing any upstream application source or assets.

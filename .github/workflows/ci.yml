@@ -152,16 +152,30 @@ jobs:
             python .github/scripts/smoke_install.py
           fi
 
-      - name: Install the package on Ubuntu without build tools
+      - name: Build the package of the server
+        if: runner.os != 'macOS'
+        run: |
+          cargo build --release --locked --target "$TARGET" -p tokenmeter-server
+          python packaging/server/build.py "$TARGET"
+          git diff --exit-code HEAD -- Cargo.lock
+
+      - name: Install the server, run it as a service, update and remove it
+        if: runner.os != 'macOS'
+        run: python .github/scripts/smoke_server.py
+
+      - name: Install the packages on Ubuntu without build tools
         if: runner.os == 'Linux'
         run: |
           for version in 22.04 24.04; do
             docker run --rm -v "$PWD/internal-artifact:/package:ro" "ubuntu:$version" bash -ec '
               apt-get update -qq
               DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends /package/*.deb > /dev/null
-              ldd /usr/bin/tokenmeter /usr/bin/tokenmeter-claude > /tmp/libraries
-              ! grep "not found" /tmp/libraries'
-            echo "Ubuntu $version: the package installs and finds every library" | tee -a internal-artifact/build-evidence.txt
+              ldd /usr/bin/tokenmeter /usr/bin/tokenmeter-claude /usr/bin/tokenmeter-server > /tmp/libraries
+              ! grep "not found" /tmp/libraries
+              tokenmeter-server setup /var/lib/tokenmeter-server --address 127.0.0.1
+              apt-get purge -y -qq tokenmeter-server > /dev/null
+              test ! -e /var/lib/tokenmeter-server'
+            echo "Ubuntu $version: the packages install and find every library" | tee -a internal-artifact/build-evidence.txt
           done
 
       - name: Upload internal bundle and evidence

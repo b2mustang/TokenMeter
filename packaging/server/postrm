@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload
+fi
+# Removing keeps the names, keys and reports. Purging deletes them.
+if [ "$1" = purge ]; then
+    rm -rf /var/lib/tokenmeter-server
+fi

@@ -47,4 +47,5 @@ As of 2026-12-31. "Synthetic" means automated tests with made-up data, which CI 
 | FR-13 | Synthetic: start, stop, continue, restart, deletion, exports, a clock that is set back. No test ID yet, because it is not a release gate | A person who uses a task with real work |
 | FR-14 | Synthetic: shared folder with two installations, damaged and forged files, a lost folder, time limits, privacy; report server over TLS with other certificates, keys, names and rights | A real network share or server with several people |
 | FR-15 | Synthetic: gateway over TLS in front of a made-up model server, keys, refused commands, restart, stop, a damaged file. One request to a real Ollama on Windows | LM Studio, and several people with their tools |
+| TM-016 | In CI on Windows and Ubuntu: install, set up, use as a service, update and remove the server | An administrator who runs it in a real company network |
 | T15 | Not started | Everything above, signing, and the owner's approval |

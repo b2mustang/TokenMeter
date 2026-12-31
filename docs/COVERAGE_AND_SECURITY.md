@@ -61,7 +61,7 @@ Known limits: another program that runs as the same user can read the database a
 
 - `serde_json` 1.0.154 had three advisories. The desktop now uses 1.0.157, which corrects them. The published stack overflow (RUSTSEC-2026-0650) was tried with Claude Code and Codex log lines on the old version. It had no effect, because these readers never build the general structure in which it happens.
 - `chrono` is listed as unmaintained. It is in the lockfile for a platform or feature that the desktop does not use.
-- No advisory was found for the other 492 crates.
+- No advisory was found for the other 494 crates.
 
 `npm audit` found nothing in the four packages of the window. It lists two moderate findings in `minimatch` and one of its parts, which only the style checker uses during development. Every corrected release was less than a week old, so the update waits.
 
@@ -70,7 +70,7 @@ Known limits: another program that runs as the same user can read the database a
 - The desktop links 342 other crates on at least one platform. Nearly all offer MIT or Apache-2.0. The exceptions are Unicode-3.0 (18 crates of ICU data and code), BSD-3-Clause (`alloc-no-stdlib`, `alloc-stdlib`, `subtle`, and parts of `brotli` and `aws-lc-sys`), ISC (`rustls-webpki`, `untrusted`, and parts of `aws-lc-rs` and `aws-lc-sys`), Zlib (`foldhash`) and MPL-2.0 (`cssparser`, `cssparser-macros`, `dtoa-short`, `option-ext`, `selectors`). They are used unchanged.
 - React, React DOM, Scheduler and the Tauri API for the window are MIT, or MIT or Apache-2.0.
 - The encryption for the report server comes from `rustls` with AWS-LC, which is C code that is compiled into the desktop.
-- `tokenmeter-server` links a few more crates, such as `rcgen` and, on Linux and macOS, `signal-hook-registry`. It is in no package yet and needs its own notices first.
+- `tokenmeter-server` links a few more crates, such as `rcgen` and, on Linux and macOS, `signal-hook-registry`. Its packages contain their own [notices](../packaging/server/THIRD-PARTY-NOTICES.txt), and CI checks them in the same way.
 - All notices are in `THIRD-PARTY-NOTICES.txt`, which every package contains. CI fails if a linked crate has none.
 - No source of another application was copied, so the reuse gate ([TM-011](https://github.com/b2mustang/TokenMeter/issues/11)) has not been used.
 - TokenMeter itself has no license yet. Until the owner decides, nobody else has permission to use or change it, although the repository is visible.
