@@ -55,7 +55,6 @@ pub struct SourceView {
     pub last_success_ms: Option<i64>,
     pub files_remaining: usize,
     pub files_failed: u64,
-    pub files_compressed: u64,
     pub files_without_usage: u64,
     pub lines_rejected: u64,
     pub lines_oversized: u64,

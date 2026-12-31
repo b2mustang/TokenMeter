@@ -2,7 +2,7 @@
 const total = (known: number | null, unknownEvents = 0) => ({ known: known === null ? null : String(known), unknownEvents });
 
 const off = (name: string) => ({
-  name, state: 'off', lastSuccessMs: null as number | null, filesRemaining: 0, filesFailed: 0, filesCompressed: 0,
+  name, state: 'off', lastSuccessMs: null as number | null, filesRemaining: 0, filesFailed: 0,
   filesWithoutUsage: 0, linesRejected: 0, linesOversized: 0, gateway: null as object | null,
   quota: null as object | null, limits: [] as object[], sensors: [] as object[],
 });
@@ -15,7 +15,7 @@ export function busyOverview(now = Date.now()) {
   const overview = emptyOverview();
   const [claude, quota, codex, codexQuota, ollama, , telemetry] = overview.sources;
   Object.assign(claude, { state: 'active', lastSuccessMs: now - 20_000, linesOversized: 1 });
-  Object.assign(codex, { state: 'importing', lastSuccessMs: now, filesRemaining: 12, filesCompressed: 3, filesWithoutUsage: 2 });
+  Object.assign(codex, { state: 'importing', lastSuccessMs: now, filesRemaining: 12, filesWithoutUsage: 2 });
   Object.assign(ollama, {
     state: 'active',
     gateway: { running: true, address: 'http://127.0.0.1:50123', runtime: 'http://127.0.0.1:11434', refused: 1, unread: 0, unreachable: 2, lost: 0 },

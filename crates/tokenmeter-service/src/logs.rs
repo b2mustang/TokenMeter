@@ -1,16 +1,25 @@
 //! Finds session logs in each tool's own folder and imports them in batches.
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use tokenmeter_codex::archive::Archive;
 use tokenmeter_core::log_import::{ImportError, ImportReport};
 use tokenmeter_core::storage::{SourceRegistration, Store, StoreError, scoped_identity};
+use tokenmeter_core::usage_store::{IngestBatch, StreamCheckpoint};
 
 use crate::profile::{Gaps, SourceName};
 
 const MAX_DEPTH: usize = 8;
 const MAX_FILES: usize = 50_000;
+/// Codex compresses older sessions. Claude Code does not.
+const ARCHIVE_SUFFIX: &str = ".zst";
+
+fn is_log(name: &str) -> bool {
+    name.ends_with(".jsonl")
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct Stamp {
@@ -20,9 +29,15 @@ struct Stamp {
 
 struct Pending {
     path: PathBuf,
-    /// Identifies the file across runs. Only its digest is stored.
+    /// Identifies the file across runs. Only its digest is stored. A compressed
+    /// session keeps the name that it had before.
     name: String,
     stamp: Stamp,
+    compressed: bool,
+    /// Stays open between batches, because it can only be read forward.
+    archive: Option<Archive<File>>,
+    /// Whether this run read it from the start.
+    whole: bool,
     session_totals: usize,
     observations: usize,
 }
@@ -32,10 +47,9 @@ pub(crate) struct LogImporter {
     name: SourceName,
     pending: VecDeque<Pending>,
     seen: HashMap<String, Stamp>,
-    /// Logs in a compressed form that is not read.
-    pub compressed: u64,
     pub folder_missing: bool,
-    pub failed_files: u64,
+    /// Files that could not be read, until they change or disappear.
+    failed: HashSet<String>,
     /// Whether the folder was looked at, so that nothing pending means done.
     pub scanned: bool,
 }
@@ -52,15 +66,18 @@ impl LogImporter {
             name,
             pending: VecDeque::new(),
             seen: HashMap::new(),
-            compressed: 0,
             folder_missing: false,
-            failed_files: 0,
+            failed: HashSet::new(),
             scanned: false,
         }
     }
 
     pub fn remaining(&self) -> usize {
         self.pending.len()
+    }
+
+    pub fn failed(&self) -> u64 {
+        self.failed.len() as u64
     }
 
     /// Queue files that changed since they were last read in this run. Symbolic
@@ -74,8 +91,6 @@ impl LogImporter {
             _ => &["projects"],
         };
         let mut files = Vec::new();
-        self.compressed = 0;
-        self.failed_files = 0;
         self.folder_missing = true;
         self.scanned = true;
         for root in roots {
@@ -87,6 +102,12 @@ impl LogImporter {
         }
         // Oldest first, so an interrupted first import leaves no early hole.
         files.sort_by_key(|(_, stamp)| stamp.modified);
+        let plain: HashSet<String> = (files.iter())
+            .filter_map(|(path, _)| path.file_name()?.to_str())
+            .filter(|name| !name.ends_with(ARCHIVE_SUFFIX))
+            .map(str::to_owned)
+            .collect();
+        let mut present = HashSet::new();
         for (path, stamp) in files {
             let name = match self.name {
                 // Codex moves a finished session to its archive folder under the
@@ -94,19 +115,33 @@ impl LogImporter {
                 SourceName::CodexHistory => path.file_name().map(PathBuf::from),
                 _ => path.strip_prefix(home).ok().map(PathBuf::from),
             };
-            let Some(name) = name.map(|n| n.to_string_lossy().replace('\\', "/")) else {
+            let Some(mut name) = name.map(|n| n.to_string_lossy().replace('\\', "/")) else {
                 continue;
             };
+            let compressed = name.ends_with(ARCHIVE_SUFFIX);
+            if compressed {
+                name.truncate(name.len() - ARCHIVE_SUFFIX.len());
+                // While Codex changes the form of a session, both can exist.
+                if plain.contains(&name) {
+                    continue;
+                }
+            }
+            present.insert(name.clone());
             if self.seen.get(&name) != Some(&stamp) {
+                self.failed.remove(&name);
                 self.pending.push_back(Pending {
                     path,
                     name,
                     stamp,
+                    compressed,
+                    archive: None,
+                    whole: false,
                     session_totals: 0,
                     observations: 0,
                 });
             }
         }
+        self.failed.retain(|name| present.contains(name));
     }
 
     fn walk(&mut self, directory: &Path, depth: usize, files: &mut Vec<(PathBuf, Stamp)>) {
@@ -125,9 +160,9 @@ impl LogImporter {
             } else if kind.is_file() {
                 let name = entry.file_name();
                 let name = name.to_string_lossy();
-                if name.ends_with(".jsonl.zst") {
-                    self.compressed += 1;
-                } else if name.ends_with(".jsonl")
+                let archive = self.name == SourceName::CodexHistory
+                    && name.strip_suffix(ARCHIVE_SUFFIX).is_some_and(is_log);
+                if (archive || is_log(&name))
                     && files.len() < MAX_FILES
                     && let Ok(meta) = entry.metadata()
                 {
@@ -158,19 +193,26 @@ impl LogImporter {
         let stream = scoped_identity(key, source.id, &[b"log-file-v1", file.name.as_bytes()]);
         let cursor = store.cursor(source.id, &stream)?;
         let committed = cursor.as_ref().map_or(0, |c| c.checkpoint.committed_offset);
+        file.whole |= committed == 0;
         let mut generation = cursor.as_ref().map_or(0, |c| c.checkpoint.generation);
         // These logs only grow. A shorter file was replaced, and is read again.
         // Records that were already imported are recognized by their own IDs.
-        if u64::try_from(committed).is_ok_and(|offset| offset > file.stamp.length) {
+        let replaced = u64::try_from(committed).is_ok_and(|offset| offset > file.stamp.length);
+        if replaced && !file.compressed {
             generation += 1;
         }
-        let opened = open_regular(&file.path);
-        let result = match opened {
-            Some(mut input) => {
-                self.import(store, &mut input, source, stream, generation, key, now_ms)
+        let finished = scoped_identity(key, source.id, &[b"log-archive-v1", file.name.as_bytes()]);
+        if file.compressed && file.archive.is_none() {
+            // Reading an archive to its end only to find nothing new is slow.
+            let length = store.cursor(source.id, &finished)?;
+            let length = length.map(|c| c.checkpoint.committed_offset);
+            if length.and_then(|n| u64::try_from(n).ok()) == Some(file.stamp.length) {
+                self.seen.insert(file.name, file.stamp);
+                return Ok(Step::Imported(Gaps::default()));
             }
-            None => Err(ImportError::Io),
-        };
+            file.archive = open_regular(&file.path).map(Archive::new);
+        }
+        let result = self.import(store, &mut file, source, stream, generation, key, now_ms);
         let mut gaps = Gaps::default();
         match result {
             Ok((report, session_totals)) => {
@@ -181,18 +223,22 @@ impl LogImporter {
                 if report.more {
                     self.pending.push_front(file);
                 } else {
-                    if committed == 0 && file.session_totals > 0 && file.observations == 0 {
+                    if file.whole && file.session_totals > 0 && file.observations == 0 {
                         gaps.files_without_usage = 1;
+                    }
+                    if file.compressed {
+                        mark_finished(store, source, finished, file.stamp.length, now_ms)?;
                     }
                     self.seen.insert(file.name, file.stamp);
                 }
             }
             Err(ImportError::Storage(error)) => {
+                file.archive = None;
                 self.pending.push_front(file);
                 return Err(error);
             }
             Err(_) => {
-                self.failed_files += 1;
+                self.failed.insert(file.name.clone());
                 self.seen.insert(file.name, file.stamp);
             }
         }
@@ -203,13 +249,14 @@ impl LogImporter {
     fn import(
         &self,
         store: &mut Store,
-        input: &mut File,
+        file: &mut Pending,
         source: &SourceRegistration,
         stream: [u8; 32],
         generation: i64,
         identity_key: &[u8; 32],
         received_at_ms: i64,
     ) -> Result<(ImportReport, usize), ImportError> {
+        let open = || open_regular(&file.path).ok_or(ImportError::Io);
         if self.name == SourceName::CodexHistory {
             use tokenmeter_codex::history::{HistoryImport, import_history};
             let request = HistoryImport {
@@ -219,7 +266,11 @@ impl LogImporter {
                 identity_key,
                 received_at_ms,
             };
-            let report = import_history(store, input, &request)?;
+            let report = match &mut file.archive {
+                Some(archive) => import_history(store, archive, &request)?,
+                None if file.compressed => return Err(ImportError::Io),
+                None => import_history(store, &mut BufReader::new(open()?), &request)?,
+            };
             Ok((report.import, report.session_totals))
         } else {
             use tokenmeter_claude::history::{HistoryImport, import_history};
@@ -231,9 +282,36 @@ impl LogImporter {
                 expected_version: None,
                 received_at_ms,
             };
-            Ok((import_history(store, input, &request)?, 0))
+            Ok((import_history(store, &mut open()?, &request)?, 0))
         }
     }
+}
+
+/// Remember the length of an archive that was read to its end.
+fn mark_finished(
+    store: &mut Store,
+    source: &SourceRegistration,
+    stream: [u8; 32],
+    length: u64,
+    now_ms: i64,
+) -> Result<(), StoreError> {
+    let old = store.cursor(source.id, &stream)?;
+    let next = StreamCheckpoint {
+        // The new length can be smaller, which only a new generation allows.
+        generation: old.as_ref().map_or(0, |c| c.checkpoint.generation + 1),
+        committed_offset: i64::try_from(length).map_err(|_| StoreError::Invalid)?,
+        parser_version: source.adapter_version,
+        ..Default::default()
+    };
+    store.ingest(&IngestBatch {
+        source: source.id,
+        stream,
+        expected_version: old.map_or(0, |c| c.state_version),
+        next,
+        committed_at_ms: now_ms,
+        observations: Vec::new(),
+    })?;
+    Ok(())
 }
 
 /// Open without following a link that replaced the file after the scan.

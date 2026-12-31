@@ -1,6 +1,6 @@
 //! Resumable imports of append-only JSON Lines files. A provider adapter supplies
 //! only the projection from one complete line to allowlisted numeric metadata.
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+use std::io::{BufRead, Read, Seek, SeekFrom};
 
 use uuid::Uuid;
 
@@ -14,6 +14,24 @@ pub const MAX_LINES: usize = 1024;
 /// Usage records are small. Longer lines carry conversation or tool content.
 pub const MAX_LINE_BYTES: usize = 1 << 20;
 const MAX_BATCH_BYTES: i64 = 4 << 20;
+
+/// Text that can be read from a given position.
+pub trait LogInput: BufRead {
+    /// Continue at `offset`. Returns the number of bytes that may be read from
+    /// there, or `None` if this text cannot be read from that position.
+    fn resume(&mut self, offset: u64) -> std::io::Result<Option<u64>>;
+}
+
+/// A file can grow during the import. What is added waits for the next batch.
+impl<R: BufRead + Seek> LogInput for R {
+    fn resume(&mut self, offset: u64) -> std::io::Result<Option<u64>> {
+        let Some(available) = self.seek(SeekFrom::End(0))?.checked_sub(offset) else {
+            return Ok(None);
+        };
+        self.seek(SeekFrom::Start(offset))?;
+        Ok(Some(available))
+    }
+}
 
 pub struct LogImport<'a> {
     pub source: &'a SourceRegistration,
@@ -111,7 +129,7 @@ fn next_line(reader: &mut impl BufRead, line: &mut Vec<u8>) -> std::io::Result<L
 /// same stream, key and binding on resume. The caller owns file identity checks
 /// and explicitly signals rotation. A changed file with the same size cannot be
 /// identified from its length alone.
-pub fn import_log<R: Read + Seek>(
+pub fn import_log<R: LogInput>(
     store: &mut Store,
     input: &mut R,
     request: &LogImport<'_>,
@@ -143,15 +161,11 @@ pub fn import_log<R: Read + Seek>(
         }
         _ => return Err(ImportError::CheckpointMismatch),
     };
-    let size = input.seek(SeekFrom::End(0)).map_err(|_| ImportError::Io)?;
-    let start_unsigned = u64::try_from(start).map_err(|_| ImportError::CheckpointMismatch)?;
-    let available = size
-        .checked_sub(start_unsigned)
+    let available = u64::try_from(start)
+        .map(|start| input.resume(start).map_err(|_| ImportError::Io))
+        .map_err(|_| ImportError::CheckpointMismatch)??
         .ok_or(ImportError::CheckpointMismatch)?;
-    input
-        .seek(SeekFrom::Start(start_unsigned))
-        .map_err(|_| ImportError::Io)?;
-    let mut reader = BufReader::new(input.take(available));
+    let mut reader = input.take(available);
     let mut offset = start;
     let mut line = Vec::new();
     let mut observed = Vec::new();
@@ -183,7 +197,8 @@ pub fn import_log<R: Read + Seek>(
         }
     }
     report.observations = observed.len();
-    report.more = !report.partial_line && (offset as u64) < size;
+    report.more =
+        !report.partial_line && !reader.fill_buf().map_err(|_| ImportError::Io)?.is_empty();
     report.committed_offset = offset;
     if report.complete_lines != 0
         || old
@@ -227,6 +242,8 @@ pub fn import_log<R: Read + Seek>(
 
 #[cfg(test)]
 mod tests {
+    use std::io::BufReader;
+
     use super::*;
 
     #[test]

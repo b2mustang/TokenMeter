@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use ruzstd::encoding::{CompressionLevel, compress_to_vec};
 use serde_json::{Value, json};
 use tokenmeter_core::storage::{
     Coverage, Provider, ScopeKind, SourceKind, SourceRegistration, Store,
@@ -214,8 +215,6 @@ fn logs_are_imported_once_across_appends_restarts_moves_and_replacement() {
     let (claude, codex) = (SourceName::ClaudeHistory, SourceName::CodexHistory);
     append(&rig.claude(), &[claude_line("msg_a", 5)]);
     append(&rig.codex(), &[codex_line("resp_a"), codex_line("resp_b")]);
-    let sessions = rig.root.join("codex/sessions/2026/01");
-    fs::write(sessions.join("rollout-old.jsonl.zst"), b"synthetic").unwrap();
 
     let service = rig.start();
     service.set_enabled(claude, true).unwrap();
@@ -227,7 +226,6 @@ fn logs_are_imported_once_across_appends_restarts_moves_and_replacement() {
     wait_for("both idle", || {
         [claude, codex].map(|n| source(&service, n).state) == [SourceState::Active; 2]
     });
-    assert_eq!(source(&service, codex).files_compressed, 1);
     let usage = service.usage(&ALL_TIME).unwrap();
     let row = usage.rows.iter().find(|r| r.source == claude).unwrap();
     assert_eq!(row.model.as_deref(), Some("synthetic-claude"));
@@ -254,6 +252,93 @@ fn logs_are_imported_once_across_appends_restarts_moves_and_replacement() {
     assert_eq!(requests(&service, codex), 2);
     drop(service);
     assert!(!rig.written().contains(CANARY));
+}
+
+/// Replace a session by its compressed form, as Codex does.
+fn compress(path: &Path) -> PathBuf {
+    let archive = PathBuf::from(format!("{}.zst", path.display()));
+    let text = fs::read(path).unwrap();
+    let packed = compress_to_vec(text.as_slice(), CompressionLevel::Fastest);
+    fs::write(&archive, packed).unwrap();
+    fs::remove_file(path).unwrap();
+    archive
+}
+
+#[test]
+fn a_session_stays_the_same_when_codex_compresses_and_continues_it() {
+    let rig = Rig::new();
+    let codex = SourceName::CodexHistory;
+    let settled = |service: &Service, expected| {
+        service.refresh();
+        wait_for("the import", || requests(service, codex) == expected);
+        wait_for("idle", || {
+            source(service, codex).state == SourceState::Active
+        });
+    };
+    // Longer than one batch, so that the archive has to stay open.
+    let folder = rig.root.join("codex/sessions/2026/01");
+    let old: Vec<_> = (0..2_500)
+        .map(|n| codex_line(&format!("resp_old_{n}")))
+        .collect();
+    append(&folder.join("rollout-old.jsonl"), &old);
+    let old = compress(&folder.join("rollout-old.jsonl"));
+    append(&rig.codex(), &[codex_line("resp_a")]);
+    let service = rig.start();
+    service.set_enabled(codex, true).unwrap();
+    settled(&service, 2_501);
+    drop(service);
+
+    // Compressed after a line that TokenMeter has not seen yet.
+    append(&rig.codex(), &[codex_line("resp_b")]);
+    let archive = compress(&rig.codex());
+    // This one was read to its end. It is not opened again after a restart.
+    let length = fs::metadata(&old).unwrap().len() as usize;
+    fs::write(&old, vec![b'x'; length]).unwrap();
+    let service = rig.start();
+    settled(&service, 2_502);
+    assert_eq!(source(&service, codex).files_failed, 0);
+
+    // Continued: the plain file is back with one more line. For a moment both
+    // exist, and a damaged archive then does not matter.
+    append(
+        &rig.codex(),
+        &["resp_a", "resp_b", "resp_c"].map(codex_line),
+    );
+    fs::write(&archive, b"synthetic").unwrap();
+    settled(&service, 2_503);
+    assert_eq!(source(&service, codex).files_failed, 0);
+    fs::remove_file(rig.codex()).unwrap();
+    service.refresh();
+    let failed = |count| source(&service, codex).files_failed == count;
+    wait_for("the damaged file", || failed(1));
+    // Still shown after the next scan, although it is not tried again.
+    let scanned = source(&service, codex).last_success_ms;
+    std::thread::sleep(Duration::from_millis(5));
+    service.refresh();
+    wait_for("a scan", || {
+        source(&service, codex).last_success_ms > scanned
+    });
+    assert!(failed(1));
+    fs::remove_file(&archive).unwrap();
+    service.refresh();
+    wait_for("its removal", || failed(0));
+    assert_eq!(requests(&service, codex), 2_503);
+    drop(service);
+    assert!(!rig.written().contains(CANARY));
+}
+
+#[test]
+fn a_long_session_without_usage_per_response_is_a_gap() {
+    let rig = Rig::new();
+    let line = json!({"timestamp":"2026-01-02T00:00:04.000Z","type":"event_msg","payload":{
+        "type":"token_count","info":{"total_token_usage":{"input_tokens":1}}}});
+    append(&rig.codex(), &vec![line; 2_500]);
+    let service = rig.start();
+    service.set_enabled(SourceName::CodexHistory, true).unwrap();
+    wait_for("the gap", || {
+        source(&service, SourceName::CodexHistory).files_without_usage == 1
+    });
+    assert_eq!(requests(&service, SourceName::CodexHistory), 0);
 }
 
 #[test]

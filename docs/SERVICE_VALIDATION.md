@@ -31,7 +31,8 @@ A lock file prevents two copies from collecting into one folder. A profile witho
 
 - Logs are found only under `projects` for Claude Code, and `sessions` and `archived_sessions` for Codex. Symbolic links are not followed. Only a digest of each file name is stored.
 - A Codex session that moves to the archive folder is still the same file. A file that became shorter is read again, and records already imported are recognized.
-- Skipped lines, oversized lines, unreadable files, compressed archives and session files without per-response usage are counted and shown as gaps.
+- [Compressed Codex sessions](TM007_VALIDATION.md#compressed-sessions) are read like plain ones.
+- Skipped lines, oversized lines, unreadable files and session files without per-response usage are counted and shown as gaps.
 - Deleted history is not imported again from lines that were already read. The tools' own files are never changed.
 - Exports contain the same aggregates as the window. An empty cell or `null` is unknown. An existing file is never replaced.
 
@@ -81,7 +82,7 @@ The list prices are part of the program (`crates/tokenmeter-core/src/pricing.rs`
 
 ## Evidence
 
-Twenty tests drive the whole service against synthetic logs, a synthetic runtime, a synthetic Codex and an in-memory credential store. They cover each statement above that concerns consent, pause, restart, archiving, replacement, a locked or lost key, a second copy, deletion, prices, subscriptions, cloud energy and exports, and they check that prompt, reply, path, key and token markers are absent from every file written. Eighteen deliberate breakages were tried. One of them, which let a copy that does not collect answer the request to show the window, was missed at first; that check has been added.
+Twenty-two tests drive the whole service against synthetic logs, a synthetic runtime, a synthetic Codex and an in-memory credential store. They cover each statement above that concerns consent, pause, restart, archiving, compression, replacement, a locked or lost key, a second copy, deletion, prices, subscriptions, cloud energy and exports, and they check that prompt, reply, path, key and token markers are absent from every file written. Eighteen deliberate breakages were tried. One of them, which let a copy that does not collect answer the request to show the window, was missed at first; that check has been added.
 
 The price calculation has its own tests, including Anthropic's published example and requests exactly at and just above each size limit. Ten deliberate breakages of it were all noticed. So were eleven in the cloud energy calculation. No estimate has been compared with a real API invoice.
 

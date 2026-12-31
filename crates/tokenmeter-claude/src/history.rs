@@ -1,6 +1,6 @@
 //! Candidate Claude Code JSONL mapping for a user-selected file. This importer
 //! has no path discovery or quota interface.
-use std::io::{Read, Seek};
+use std::io::{BufReader, Read, Seek};
 
 use serde::Deserialize;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -208,7 +208,7 @@ pub fn import_history<R: Read + Seek>(
     ];
     import_log(
         store,
-        input,
+        &mut BufReader::new(input),
         &LogImport {
             source: request.source,
             provider: Provider::ClaudeCode,

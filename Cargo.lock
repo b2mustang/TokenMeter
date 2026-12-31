@@ -2884,6 +2884,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
+name = "ruzstd"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69e4ce4a039f42bf25920b95667e4d789e98749ab11bbb8d2c2936f788421bb5"
+
+[[package]]
 name = "same-file"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3802,6 +3808,7 @@ dependencies = [
 name = "tokenmeter-codex"
 version = "0.1.0-dev"
 dependencies = [
+ "ruzstd",
  "serde",
  "serde_json",
  "time",
@@ -3845,6 +3852,7 @@ dependencies = [
  "dbus-secret-service-keyring-store",
  "getrandom 0.4.3",
  "keyring-core",
+ "ruzstd",
  "serde",
  "serde_json",
  "time",

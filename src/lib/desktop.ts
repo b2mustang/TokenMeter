@@ -23,7 +23,7 @@ const sourceView = record({
   lastSuccessMs: nullable(instant),
   filesRemaining: count,
   filesFailed: count,
-  filesCompressed: count,
+ 
   filesWithoutUsage: count,
   linesRejected: count,
   linesOversized: count,

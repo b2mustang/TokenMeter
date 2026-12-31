@@ -6,12 +6,12 @@
 //!
 //! `token_count` events are running session totals that can be estimated or
 //! replayed. They are counted for coverage and never imported as usage.
-use std::io::{Read, Seek};
-
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
-use tokenmeter_core::log_import::{ImportError, ImportReport, LogImport, Projection, import_log};
+use tokenmeter_core::log_import::{
+    ImportError, ImportReport, LogImport, LogInput, Projection, import_log,
+};
 use tokenmeter_core::storage::{Provider, SourceRegistration, Store, scoped_identity};
 use tokenmeter_core::usage::{RegistryLabel, ReportedUsage, UsageSemantics, normalize};
 use tokenmeter_core::usage_store::{EventKind, Outcome, Overlap, SourceIdentity, UsageObservation};
@@ -217,7 +217,7 @@ fn project(
 /// Import a bounded batch from an already-open, caller-selected source. Use the
 /// same stream and key on resume, and one source for every file of a profile so
 /// that copies of a response reconcile across files.
-pub fn import_history<R: Read + Seek>(
+pub fn import_history<R: LogInput>(
     store: &mut Store,
     input: &mut R,
     request: &HistoryImport<'_>,

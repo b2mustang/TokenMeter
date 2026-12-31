@@ -14,6 +14,19 @@ The first two overlap: a reviewer thread's response can appear in its own file a
 
 The meanings come from the field and type descriptions in [openai/codex `protocol.rs`](https://github.com/openai/codex/blob/main/codex-rs/protocol/src/protocol.rs). No upstream source was imported.
 
+## Compressed sessions
+
+Codex compresses a session about a week after its last use, from `.jsonl` to `.jsonl.zst`, and restores the same bytes when the session continues. TokenMeter treats both forms as one file:
+
+- Reading continues at the position where it stopped, whatever the form. If both forms exist for a moment, the plain one is read.
+- The text is unpacked in memory, in pieces, and never written to a file. A file that stands for more than 4 GiB of text is refused.
+- TokenMeter remembers the size of an archive that it has read to the end, and does not open it again while the size stays the same.
+- A damaged archive is shown as an unreadable file. The complete batches of up to 1,024 lines before the damage stay counted.
+
+The behavior was read on 2026-12-30 in the public source of Codex (`codex-rs/rollout`). No source was copied. Tests use a file made with the original zstd library 1.5.7 that has several frames, and synthetic sessions that are compressed, continued and damaged. Nine deliberate breakages of this code were all noticed. No archive written by Codex itself has been read.
+
+The decoder is `ruzstd` 0.9.1 (MIT, written in Rust, without further dependencies). The OSV database listed no advisory for this version on 2026-12-30.
+
 ## Counting semantics
 
 `codex_inclusive_v1` treats cached input and cache writes as parts of input, and reasoning as a part of output. The canonical total is input plus output.
@@ -42,7 +55,6 @@ Credits and spending limits are not shown. An account that has only those appear
 
 - Some session files hold `token_count` totals and no per-response records. The importer reports them through `session_totals` and imports nothing, so their usage is missing from totals.
 - Upstream calls `token_usage_record` best-effort. A response that was never recorded cannot be recovered here.
-- Codex compresses older sessions to `.jsonl.zst`. These files are not read.
 - Lines over 1 MiB are passed over unparsed and counted as `oversized`. Real files contain far longer lines, all of which held conversation content in the checked sample.
 - Ordinary ChatGPT usage, cloud tasks and other computers leave no records here.
 

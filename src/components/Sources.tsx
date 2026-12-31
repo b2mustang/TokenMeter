@@ -46,7 +46,6 @@ function gaps(source: SourceView): string[] {
     source.linesRejected > 0 && `${plural(source.linesRejected, 'line')} had an unknown format and ${source.linesRejected === 1 ? 'was' : 'were'} not counted.`,
     source.linesOversized > 0 && `${plural(source.linesOversized, 'line')} ${source.linesOversized === 1 ? 'was' : 'were'} too long to read.`,
     source.filesFailed > 0 && `${plural(source.filesFailed, 'file')} could not be read.`,
-    source.filesCompressed > 0 && `${plural(source.filesCompressed, 'compressed archive')} ${source.filesCompressed === 1 ? 'is' : 'are'} not read.`,
     source.filesWithoutUsage > 0 && `${plural(source.filesWithoutUsage, 'session')} only ${source.filesWithoutUsage === 1 ? 'has' : 'have'} a running total, which cannot be assigned to requests.`,
     gateway && gateway.unreachable > 0 && `${plural(gateway.unreachable, 'request')} could not reach the local server.`,
     gateway && gateway.unread > 0 && `${plural(gateway.unread, 'reply', 'replies')} had no readable token count.`,
