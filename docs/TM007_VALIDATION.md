@@ -60,7 +60,7 @@ The user can let TokenMeter ask the installed Codex for its current limits. This
 - A reading happens about every 5 minutes, and less often after failures, up to once an hour. Time that the computer sleeps counts too, so an overdue reading happens right after waking. These values are provisional.
 - The program is looked up in the absolute folders of `PATH`, in `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin` on macOS and Linux, and in `%LOCALAPPDATA%\OpenAI\Codex\bin` on Windows. The Windows folder was found on one computer and is not documented.
 
-Checked on 2026-12-30 with Codex 0.167.0-alpha.3.2 on Windows x64, signed out and with an empty settings folder: the generated schema has the fields used here, the server answers the request with error -32600, and it ends when its input closes. The ignored test `the_installed_codex_understands_the_request` repeats this. No real account has been read, so the numbers have not been compared with the limits that Codex shows.
+Checked on 2026-12-30 with Codex 0.167.0-alpha.3.2 on Windows x64, signed out and with an empty settings folder: the generated schema has the fields used here, the server answers the request with error -32600, and it ends when its input closes. The ignored test `the_installed_codex_understands_the_request` repeats this. On 2026-12-31, with the owner's consent, the same code read the limits of the signed-in account once on this computer. It returned a 5-hour and a 7-day window in about 2 seconds, and the owner confirmed that the percentages and reset times matched those that Codex shows. The values are not recorded here. A reset, an account with more than one limit and a change of account have not been observed live.
 
 Credits and spending limits are not shown. An account that has only those appears without limits.
 
@@ -73,4 +73,4 @@ Credits and spending limits are not shown. An account that has only those appear
 
 ## Acceptance evidence still needed
 
-Issue #7 stays open. The reconciliation of real sessions is done on Windows x64. It still needs Linux x64 and macOS arm64 samples and a consented comparison of the limits with those that Codex shows.
+Issue #7 stays open. The reconciliation of real sessions and the comparison of the limits are done on Windows x64. Both are still needed on Linux x64 and macOS arm64.

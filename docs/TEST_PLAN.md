@@ -33,7 +33,7 @@ As of 2026-12-31. "Synthetic" means automated tests with made-up data, which CI 
 | T01 | One live comparison on Windows, [with one unexplained difference](https://github.com/b2mustang/TokenMeter/issues/6#issuecomment-8242075409) | Linux and macOS, longer observation, account switch, the owner's decision on RG-01 |
 | T02 | Synthetic: old, missing, repeated and conflicting readings, a full queue, withdrawn consent | Live: offline, signed out, reset, sleep |
 | T03 | Synthetic: duplicates, replays, partial lines, rotation, archives, missing values. Real logs of both tools on one Windows computer: equal to a second count, and for Codex explained against its own running totals | Claude Code against usage that Anthropic reports. Real logs on Linux and macOS |
-| T04 | Synthetic Codex server: limits, resets, failures, waiting times, sleep. The real Codex while signed out | A signed-in account, compared with the display of Codex |
+| T04 | Synthetic Codex server: limits, resets, failures, waiting times, sleep. On Windows, the real Codex while signed out, and one signed-in reading that matched the display of Codex | A live reset and a change of account. Linux and macOS |
 | T05 | Synthetic: with and without streaming, cancellation, missing counters, restart | A real Ollama and a real LM Studio |
 | T06 | Synthetic over real loopback connections: all listed cases | Nothing known |
 | T07 | Synthetic: all listed cases | Nothing known |
