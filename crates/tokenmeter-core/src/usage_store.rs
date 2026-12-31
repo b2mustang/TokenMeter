@@ -6,6 +6,9 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+mod breakdown;
+pub use breakdown::{MAX_BUCKETS, UsageGroup};
+
 pub type IdentityDigest = [u8; 32];
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -722,6 +725,29 @@ impl UsageQuery {
     }
 }
 
+/// Add one event, selected as quality, overlap, outcome and the six counters.
+/// Conflicted and unresolved events are counted and stay out of every sum.
+fn scan_event(row: &rusqlite::Row<'_>, result: &mut UsageSummary) -> Result<(), StoreError> {
+    result.canonical_events += 1;
+    let quality: String = row.get(0)?;
+    let overlap: bool = row.get(1)?;
+    result.conflicted_events += usize::from(quality == "conflict");
+    result.unresolved_overlap += usize::from(overlap);
+    if quality == "conflict" || overlap {
+        return Ok(());
+    }
+    result.included_events += 1;
+    let outcome: String = row.get(2)?;
+    result.incomplete_events += usize::from(outcome != "complete" || quality == "partial");
+    result.input.add(row.get(3)?);
+    result.output.add(row.get(4)?);
+    result.cache_read.add(row.get(5)?);
+    result.cache_write.add(row.get(6)?);
+    result.reasoning.add(row.get(7)?);
+    result.total.add(row.get(8)?);
+    Ok(())
+}
+
 impl Store {
     pub fn usage_summary(&self, query: UsageQuery) -> Result<UsageSummary, StoreError> {
         // Accumulate in i128: an INTEGER SUM can overflow for multiple valid i64 observations.
@@ -732,23 +758,7 @@ impl Store {
         let mut rows = statement.query(rusqlite::params_from_iter(query.params()?))?;
         let mut result = UsageSummary::default();
         while let Some(row) = rows.next()? {
-            result.canonical_events += 1;
-            let quality: String = row.get(0)?;
-            let overlap: bool = row.get(1)?;
-            result.conflicted_events += usize::from(quality == "conflict");
-            result.unresolved_overlap += usize::from(overlap);
-            if quality == "conflict" || overlap {
-                continue;
-            }
-            result.included_events += 1;
-            let outcome: String = row.get(2)?;
-            result.incomplete_events += usize::from(outcome != "complete" || quality == "partial");
-            result.input.add(row.get(3)?);
-            result.output.add(row.get(4)?);
-            result.cache_read.add(row.get(5)?);
-            result.cache_write.add(row.get(6)?);
-            result.reasoning.add(row.get(7)?);
-            result.total.add(row.get(8)?);
+            scan_event(row, &mut result)?;
         }
         Ok(result)
     }
