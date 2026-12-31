@@ -171,7 +171,7 @@ jobs:
               apt-get update -qq
               DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends /package/*.deb > /dev/null
               ldd /usr/bin/tokenmeter /usr/bin/tokenmeter-claude /usr/bin/tokenmeter-server > /tmp/libraries
-              ! grep "not found" /tmp/libraries
+              if grep "not found" /tmp/libraries; then exit 1; fi
               tokenmeter-server setup /var/lib/tokenmeter-server --address 127.0.0.1
               apt-get purge -y -qq tokenmeter-server > /dev/null
               test ! -e /var/lib/tokenmeter-server'
