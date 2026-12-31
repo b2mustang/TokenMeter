@@ -4,16 +4,16 @@ const total = (known: number | null, unknownEvents = 0) => ({ known: known === n
 const off = (name: string) => ({
   name, state: 'off', lastSuccessMs: null as number | null, filesRemaining: 0, filesFailed: 0, filesCompressed: 0,
   filesWithoutUsage: 0, linesRejected: 0, linesOversized: 0, gateway: null as object | null,
-  quota: null as object | null, sensors: [] as object[],
+  quota: null as object | null, limits: [] as object[], sensors: [] as object[],
 });
 
-const names = ['claudeHistory', 'claudeQuota', 'codexHistory', 'ollama', 'lmStudio', 'telemetry'];
+const names = ['claudeHistory', 'claudeQuota', 'codexHistory', 'codexQuota', 'ollama', 'lmStudio', 'telemetry'];
 
 export const emptyOverview = () => ({ problem: null as string | null, paused: false, sources: names.map(off) });
 
 export function busyOverview(now = Date.now()) {
   const overview = emptyOverview();
-  const [claude, quota, codex, ollama, , telemetry] = overview.sources;
+  const [claude, quota, codex, codexQuota, ollama, , telemetry] = overview.sources;
   Object.assign(claude, { state: 'active', lastSuccessMs: now - 20_000, linesOversized: 1 });
   Object.assign(codex, { state: 'importing', lastSuccessMs: now, filesRemaining: 12, filesCompressed: 3, filesWithoutUsage: 2 });
   Object.assign(ollama, {
@@ -29,6 +29,13 @@ export function busyOverview(now = Date.now()) {
         seven_day: { availability: 'available', used_scale4: 634_000, reset_at_ms: now + 259_200_000, received_at_ms: now - 180_000, stale: true },
       },
     },
+  });
+  const limit = (windowMinutes: number, usedScale4: number, reset: number, name: string | null = null) => ({
+    limit: name ? 'codex_other' : 'codex', name, windowMinutes, usedScale4, resetAtMs: now + reset, receivedAtMs: now - 60_000, stale: false,
+  });
+  Object.assign(codexQuota, {
+    state: 'active', lastSuccessMs: now - 60_000,
+    limits: [limit(300, 310_000, 5_400_000), limit(10_080, 780_000, 180_000_000), limit(60, 0, 900_000, 'Synthetic limit')],
   });
   Object.assign(telemetry, { state: 'active', lastSuccessMs: now, sensors: [{ component: 'nvidia_board', powerMilliwatts: 21_300, readable: true }] });
   return overview;

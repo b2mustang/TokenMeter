@@ -15,7 +15,9 @@ pub enum SourceState {
     Paused,
     /// The tool's log folder does not exist on this computer.
     FolderMissing,
-    /// No sensor, or no permission to read one.
+    /// The tool that this source asks is not installed.
+    ToolMissing,
+    /// No readable sensor, or a sign-in for which Codex reports no limits.
     Unsupported,
     Error,
 }
@@ -56,8 +58,24 @@ pub struct SourceView {
     pub lines_oversized: u64,
     pub gateway: Option<GatewayView>,
     pub quota: Option<QuotaSetup>,
+    /// What Codex reported last. Empty if this account has no such limits.
+    pub limits: Vec<LimitView>,
     /// Sensor components that currently answer.
     pub sensors: Vec<SensorView>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LimitView {
+    pub limit: String,
+    pub name: Option<String>,
+    pub window_minutes: Option<i64>,
+    /// Percentage points times 10,000.
+    pub used_scale4: i64,
+    pub reset_at_ms: Option<i64>,
+    pub received_at_ms: i64,
+    /// No longer the current value: too old, or the window has been reset.
+    pub stale: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]

@@ -4,7 +4,7 @@
 
 ## Consent
 
-- Every source is off at first: Claude Code history, Claude Code quota, Codex history, Ollama, LM Studio and power sensors. Each is turned on separately.
+- Every source is off at first: Claude Code history, Claude Code quota, Codex history, Codex limits, Ollama, LM Studio and power sensors. Each is turned on separately.
 - Before the first opt-in or rate entry, TokenMeter reads no tool folder and writes no file and no credential.
 - Turning a source off withdraws consent in the database as well as in the profile. Recorded history stays until the user deletes it.
 - Pause stops all recording. Gateways keep forwarding, so tools that use them keep working, and requests made during a pause are not recorded. Log files written during a pause are imported after it, because the tools themselves keep them.
@@ -16,6 +16,7 @@
 | Usage, energy and rates | `tokenmeter.sqlite` in the application data folder |
 | Choices, source identifiers, gateway ports and counts of skipped lines | `profile.json` in the same folder |
 | Claude Code quota callbacks | a separate private folder for each opt-in |
+| Codex limits | memory only |
 | Identity key | Windows Credential Manager (this computer only), macOS Keychain or Linux Secret Service |
 
 The identity key is the only secret. It keys the digests of provider identifiers, and gateway tokens are derived from it. It is never written to a file, a log or an export.
@@ -32,7 +33,7 @@ A lock file prevents two copies from collecting into one folder. A profile witho
 - Deleted history is not imported again from lines that were already read. The tools' own files are never changed.
 - Exports contain the same aggregates as the window. An empty cell or `null` is unknown. An existing file is never replaced.
 
-These cadences are provisional and wait for the owner's decision: logs and quota every 30 seconds, power every 10 seconds.
+These cadences are provisional and wait for the owner's decision: logs and Claude Code quota every 30 seconds, power every 10 seconds, Codex limits every 5 minutes. [Codex limits](TM007_VALIDATION.md#account-limits) are described separately.
 
 ## Dependencies
 
@@ -40,14 +41,14 @@ These cadences are provisional and wait for the owner's decision: logs and quota
 
 ## Window
 
-The overview shows tokens and requests for the last 7, 30 or 90 local days, by day and by model, next to Claude Code's allowance and measured energy. Each of these stays separate. Unreported counts appear as a dash with the number of requests affected. Each sensor has its own total and chart. Every chart can be read with the keyboard and as a table. The four source colors passed an automated check for contrast and color blindness on the window's background.
+The overview shows tokens and requests for the last 7, 30 or 90 local days, by day and by model, next to the allowances that Claude Code and Codex report and measured energy. Each of these stays separate. Unreported counts appear as a dash with the number of requests affected. Each sensor has its own total and chart. Every chart can be read with the keyboard and as a table. The four source colors passed an automated check for contrast and color blindness on the window's background.
 
 The cloud rate is stored and editable but changes no result yet, because TokenMeter has no published energy figure for cloud models.
 
 ## Evidence
 
-Thirteen tests drive the whole service against synthetic logs, a synthetic runtime and an in-memory credential store. They cover each statement above that concerns consent, pause, restart, archiving, replacement, a locked or lost key, a second copy, deletion and exports, and they check that prompt, reply, path, key and token markers are absent from every file written. Ten deliberate breakages were each caught by a test.
+Fourteen tests drive the whole service against synthetic logs, a synthetic runtime, a synthetic Codex and an in-memory credential store. They cover each statement above that concerns consent, pause, restart, archiving, replacement, a locked or lost key, a second copy, deletion and exports, and they check that prompt, reply, path, key and token markers are absent from every file written. Ten deliberate breakages were each caught by a test.
 
 CI also writes, replaces and deletes one synthetic entry in the real credential store on Windows and macOS. The Linux Secret Service has not been tested, because the runner has none. No real log folder has been read by this service.
 
-Two tests drive the commands through the real permission system. They show that each command is refused for another window and for a remote page, and that unknown sources and values are rejected. Eighteen tests drive the window with synthetic replies. On Windows, a development build was started with every source off: the first screen appeared, an unknown source was refused, no database was created and the window closed normally. That run used no real source.
+Two tests drive the commands through the real permission system. They show that each command is refused for another window and for a remote page, and that unknown sources and values are rejected. Twenty tests drive the window with synthetic replies. On Windows, a development build was started with every source off: the first screen appeared, an unknown source was refused, no database was created and the window closed normally. That run used no real source.

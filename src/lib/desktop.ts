@@ -3,7 +3,7 @@ import { count, flag, instant, list, nullable, oneOf, record, text, whole, type 
 
 export { isTauri };
 
-const sourceName = oneOf('claudeHistory', 'claudeQuota', 'codexHistory', 'ollama', 'lmStudio', 'telemetry');
+const sourceName = oneOf('claudeHistory', 'claudeQuota', 'codexHistory', 'codexQuota', 'ollama', 'lmStudio', 'telemetry');
 const problem = oneOf('profile', 'secretStore', 'inUse', 'storage', 'busy', 'random', 'invalidInput', 'notRunning', 'rateOrder', 'export');
 
 const appStatus = record({ appName: oneOf('TokenMeter'), version: text, buildTarget: text });
@@ -19,7 +19,7 @@ const quotaWindow = record({
 
 const sourceView = record({
   name: sourceName,
-  state: oneOf('off', 'active', 'importing', 'paused', 'folderMissing', 'unsupported', 'error'),
+  state: oneOf('off', 'active', 'importing', 'paused', 'folderMissing', 'toolMissing', 'unsupported', 'error'),
   lastSuccessMs: nullable(instant),
   filesRemaining: count,
   filesFailed: count,
@@ -34,6 +34,10 @@ const sourceView = record({
   quota: nullable(record({
     command: nullable(text),
     reading: nullable(record({ five_hour: nullable(quotaWindow), seven_day: nullable(quotaWindow) })),
+  })),
+  limits: list(record({
+    limit: text, name: nullable(text), windowMinutes: nullable(count), usedScale4: count,
+    resetAtMs: nullable(instant), receivedAtMs: instant, stale: flag,
   })),
   sensors: list(record({ component: text, powerMilliwatts: nullable(count), readable: flag })),
 });

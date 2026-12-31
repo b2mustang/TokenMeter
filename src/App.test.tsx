@@ -3,7 +3,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { ticks } from './components/ColumnChart';
-import { addTotals, dayBoundaries, duration } from './lib/format';
+import { addTotals, dayBoundaries, duration, windowLabel } from './lib/format';
 import { whole } from './lib/shape';
 import * as synthetic from './test/synthetic';
 
@@ -119,6 +119,25 @@ describe('overview', () => {
     expect(screen.getByText(/3 requests without a recorded time are not shown/)).toBeDefined();
   });
 
+  it('names each Codex limit and never shows zero for a missing answer', async () => {
+    service();
+    render(<App />);
+    const card = (await screen.findByRole('heading', { name: 'Codex allowance' })).closest('section')!;
+    expect([...card.querySelectorAll('dt')].map(e => e.textContent)).toEqual(['5-hour window', '7-day window', 'Synthetic limit, 1-hour window']);
+    expect(within(card).getByText('31% used')).toBeDefined();
+    expect(within(card).getByText('0% used')).toBeDefined();
+    cleanup();
+    const signedOut = synthetic.busyOverview();
+    Object.assign(signedOut.sources[3], { state: 'unsupported', lastSuccessMs: null, limits: [] });
+    service({ get_overview: () => signedOut });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Sources' }));
+    expect(screen.getByText(/Sign in to Codex with a ChatGPT account/)).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Delete Codex allowance history' })).toBeNull();
+    click('Overview');
+    expect(screen.queryByRole('heading', { name: 'Codex allowance' })).toBeNull();
+  });
+
   it('offers every chart value by keyboard and as a table', async () => {
     service();
     render(<App />);
@@ -200,6 +219,11 @@ describe('numbers', () => {
 
   it('rounds durations without hiding short ones', () => {
     expect([90, 5400, 7200, 780_000, 2_592_000].map(duration)).toEqual(['2 min', '1 h 30 min', '2 h', '216 h', '720 h']);
+  });
+
+  it('names window lengths exactly', () => {
+    expect([15, 60, 90, 300, 1440, 10_080, null].map(windowLabel)).toEqual(
+      ['15-minute window', '1-hour window', '90-minute window', '5-hour window', '1-day window', '7-day window', 'Current window']);
   });
 
   it('uses round axis steps that reach the highest value', () => {

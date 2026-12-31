@@ -5,6 +5,7 @@ use std::fmt;
 use std::fs::File;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
@@ -12,6 +13,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use tokenmeter_claude::collector;
+use tokenmeter_codex::limits::{self, CodexSearch, LimitWindow, LimitsError};
 use tokenmeter_core::energy::{
     ElectricityRate, RateRepository, RateSeries, RateSource, TaxTreatment,
 };
@@ -30,8 +32,8 @@ use crate::profile::{
 };
 use crate::secrets::{SecretStore, SecretUnavailable};
 use crate::view::{
-    CostView, EnergyView, GatewayView, Overview, QuotaSetup, RateInput, RateSeriesName, RateView,
-    SensorView, SourceState, SourceView, TaxName, UsageRow, UsageView,
+    CostView, EnergyView, GatewayView, LimitView, Overview, QuotaSetup, RateInput, RateSeriesName,
+    RateView, SensorView, SourceState, SourceView, TaxName, UsageRow, UsageView,
 };
 
 /// Provisional cadences. The owner has not yet chosen product defaults.
@@ -40,6 +42,14 @@ const SAMPLE_EVERY: Duration = Duration::from_secs(10);
 const DRAIN_EVERY: Duration = Duration::from_secs(2);
 const MAX_SAMPLE_GAP: Duration = Duration::from_secs(30);
 const GATEWAY_QUEUE: usize = 1024;
+/// Each reading starts Codex for a moment, so they are far apart, and further
+/// apart after each failure.
+const LIMITS_EVERY: Duration = Duration::from_secs(5 * 60);
+const LIMITS_AT_MOST_EVERY: Duration = Duration::from_secs(60 * 60);
+const LIMITS_TIMEOUT: Duration = Duration::from_secs(30);
+/// The user can ask for a new reading, but not in quick succession.
+const LIMITS_AGAIN_AFTER: Duration = Duration::from_secs(30);
+const LIMITS_FRESH_MS: i64 = 15 * 60 * 1000;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -92,6 +102,8 @@ pub struct Config {
     pub lm_studio_port: u16,
     /// The installed `tokenmeter-claude` status line helper.
     pub quota_helper: Option<PathBuf>,
+    /// Where to look for the user's installed Codex.
+    pub codex: CodexSearch,
     pub export_dir: Option<PathBuf>,
 }
 
@@ -114,6 +126,10 @@ struct State {
     meter: Option<Meter>,
     sensors: Option<Vec<SensorView>>,
     quota: Option<serde_json::Value>,
+    /// What Codex reported, and when. Kept in memory only.
+    limits: Option<(i64, Vec<LimitWindow>)>,
+    /// Why the last reading failed. None in it means that Codex was not found.
+    limits_failure: Option<Option<LimitsError>>,
     last_success: BTreeMap<SourceName, i64>,
     failing: BTreeSet<SourceName>,
     unsaved_gaps: bool,
@@ -173,6 +189,8 @@ impl State {
             meter: None,
             sensors: None,
             quota: None,
+            limits: None,
+            limits_failure: None,
             last_success: BTreeMap::new(),
             failing: BTreeSet::new(),
             unsaved_gaps: false,
@@ -383,6 +401,29 @@ impl State {
         }
     }
 
+    /// Record one answer of Codex. A failure keeps the last reading, which then
+    /// ages until it counts as out of date.
+    fn record_limits(&mut self, answer: Result<Vec<LimitWindow>, Option<LimitsError>>) {
+        // The user may have paused or turned it off in the meantime.
+        if !self.collecting(SourceName::CodexQuota) {
+            return;
+        }
+        self.outcome(SourceName::CodexQuota, answer.is_ok());
+        match answer {
+            Ok(windows) => {
+                self.limits = Some((now_ms(), windows));
+                self.limits_failure = None;
+            }
+            Err(failure) => {
+                // Another sign-in may be active now, so its limits are unknown.
+                if failure == Some(LimitsError::Unsupported) {
+                    self.limits = None;
+                }
+                self.limits_failure = Some(failure);
+            }
+        }
+    }
+
     fn quota_source(&self) -> Option<Uuid> {
         let settings = self
             .profile
@@ -431,6 +472,22 @@ impl State {
     }
 }
 
+fn limit_views(received_at_ms: i64, windows: &[LimitWindow], now: i64) -> Vec<LimitView> {
+    windows
+        .iter()
+        .map(|window| LimitView {
+            limit: window.limit.clone(),
+            name: window.name.clone(),
+            window_minutes: window.duration_mins,
+            used_scale4: window.used_scale4,
+            reset_at_ms: window.resets_at_ms,
+            received_at_ms,
+            stale: !(received_at_ms..=received_at_ms + LIMITS_FRESH_MS).contains(&now)
+                || window.resets_at_ms.is_some_and(|reset| now >= reset),
+        })
+        .collect()
+}
+
 fn quota_directory(data_dir: &Path, id: Uuid) -> PathBuf {
     data_dir.join(format!("claude-quota-{id}"))
 }
@@ -440,12 +497,26 @@ fn gateway_token(key: &[u8; 32], source: Uuid) -> String {
     hex(&scoped_identity(key, source, &[b"gateway-token-v1"]))
 }
 
+/// One reading of the Codex limits on its own thread, because it takes seconds.
+struct LimitsReading {
+    thread: JoinHandle<Result<Vec<LimitWindow>, Option<LimitsError>>>,
+    cancel: Arc<AtomicBool>,
+}
+
+struct LimitsSchedule {
+    reading: Option<LimitsReading>,
+    started: Option<Instant>,
+    /// Until the next start.
+    wait: Duration,
+}
+
 struct Worker {
     config: Config,
     state: Arc<Mutex<State>>,
     signal: Receiver<Signal>,
     runtime: Option<tokio::runtime::Runtime>,
     telemetry: Option<Telemetry>,
+    limits: LimitsSchedule,
 }
 
 impl Worker {
@@ -462,6 +533,7 @@ impl Worker {
                     apply = true;
                     scan_at = Instant::now();
                     sample_at = Instant::now();
+                    self.limits.wait = LIMITS_AGAIN_AFTER;
                 }
                 Err(RecvTimeoutError::Timeout) => {}
             }
@@ -470,6 +542,7 @@ impl Worker {
                 self.apply_gateways();
             }
             lock(&self.state).drain();
+            self.read_limits();
             if now >= sample_at {
                 sample_at = now + SAMPLE_EVERY;
                 self.sample();
@@ -617,7 +690,51 @@ impl Worker {
         lock(&self.state).measure(&readings);
     }
 
+    /// Collect a finished reading of the Codex limits, and start one when due.
+    fn read_limits(&mut self) {
+        let schedule = &mut self.limits;
+        if let Some(done) = schedule.reading.take_if(|r| r.thread.is_finished()) {
+            let answer = done.thread.join().unwrap_or(Err(Some(LimitsError::Failed)));
+            schedule.wait = match answer {
+                Ok(_) => LIMITS_EVERY,
+                Err(_) => (schedule.wait * 2).clamp(LIMITS_EVERY, LIMITS_AT_MOST_EVERY),
+            };
+            lock(&self.state).record_limits(answer);
+        }
+        let wanted = lock(&self.state).collecting(SourceName::CodexQuota);
+        if let Some(reading) = &schedule.reading {
+            if !wanted {
+                reading.cancel.store(true, Ordering::Relaxed);
+            }
+            return;
+        }
+        if !wanted
+            || schedule
+                .started
+                .is_some_and(|t| t.elapsed() < schedule.wait)
+        {
+            return;
+        }
+        schedule.started = Some(Instant::now());
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (config, stop) = (self.config.clone(), cancel.clone());
+        schedule.reading = std::thread::Builder::new()
+            .name("tokenmeter-codex".into())
+            .spawn(move || {
+                let program = config.codex.find().ok_or(None)?;
+                // In a private folder, so that no project settings apply.
+                let command = limits::app_server(&program, &config.data_dir);
+                limits::read(command, LIMITS_TIMEOUT, &stop).map_err(Some)
+            })
+            .ok()
+            .map(|thread| LimitsReading { thread, cancel });
+    }
+
     fn shut_down(mut self) {
+        if let Some(reading) = self.limits.reading.take() {
+            reading.cancel.store(true, Ordering::Relaxed);
+            let _ = reading.thread.join();
+        }
         for name in [SourceName::Ollama, SourceName::LmStudio] {
             self.stop_gateway(name);
         }
@@ -641,6 +758,11 @@ impl Service {
             signal: receiver,
             runtime: None,
             telemetry: None,
+            limits: LimitsSchedule {
+                reading: None,
+                started: None,
+                wait: LIMITS_EVERY,
+            },
         };
         let worker = std::thread::Builder::new()
             .name("tokenmeter-collector".into())
@@ -755,6 +877,10 @@ impl Service {
         if name == SourceName::ClaudeQuota {
             state.quota = None;
         }
+        if name == SourceName::CodexQuota {
+            state.limits = None;
+            state.limits_failure = None;
+        }
         Ok(())
     }
 
@@ -841,6 +967,12 @@ impl Service {
             SourceState::Error
         } else if state.paused() {
             SourceState::Paused
+        } else if name == SourceName::CodexQuota && state.limits_failure == Some(None) {
+            SourceState::ToolMissing
+        } else if name == SourceName::CodexQuota
+            && state.limits_failure == Some(Some(LimitsError::Unsupported))
+        {
+            SourceState::Unsupported
         } else if state.failing.contains(&name) {
             SourceState::Error
         } else if importer.is_some_and(|i| i.folder_missing) {
@@ -870,6 +1002,12 @@ impl Service {
                     command: self.quota_command(s.id),
                     reading: state.quota.clone(),
                 }),
+            limits: match &state.limits {
+                Some((received, windows)) if name == SourceName::CodexQuota && enabled => {
+                    limit_views(*received, windows, now_ms())
+                }
+                _ => Vec::new(),
+            },
             sensors: sensors.unwrap_or_default().to_vec(),
         }
     }
@@ -1117,4 +1255,28 @@ fn parse_micros(price: &str) -> Option<i64> {
     let whole: i64 = whole.parse().ok()?;
     let fraction: i64 = format!("{fraction:0<6}").parse().ok()?;
     Some(whole * 1_000_000 + fraction)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_limit_is_current_only_until_it_ages_or_resets() {
+        let window = |resets_at_ms| LimitWindow {
+            limit: "codex".into(),
+            name: None,
+            used_scale4: 10_000,
+            duration_mins: Some(300),
+            resets_at_ms,
+        };
+        let stale = |resets_at_ms, now| limit_views(1_000, &[window(resets_at_ms)], now)[0].stale;
+        assert!(!stale(None, 1_000));
+        assert!(!stale(None, 1_000 + LIMITS_FRESH_MS));
+        assert!(stale(None, 1_001 + LIMITS_FRESH_MS));
+        assert!(!stale(Some(5_000), 4_999));
+        assert!(stale(Some(5_000), 5_000));
+        // The clock went back, so the age is unknown.
+        assert!(stale(None, 999));
+    }
 }

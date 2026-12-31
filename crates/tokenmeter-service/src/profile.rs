@@ -22,16 +22,18 @@ pub enum SourceName {
     ClaudeHistory,
     ClaudeQuota,
     CodexHistory,
+    CodexQuota,
     Ollama,
     LmStudio,
     Telemetry,
 }
 
 impl SourceName {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::ClaudeHistory,
         Self::ClaudeQuota,
         Self::CodexHistory,
+        Self::CodexQuota,
         Self::Ollama,
         Self::LmStudio,
         Self::Telemetry,
@@ -47,7 +49,7 @@ impl SourceName {
     pub(crate) fn provider(self) -> Provider {
         match self {
             Self::ClaudeHistory | Self::ClaudeQuota => Provider::ClaudeCode,
-            Self::CodexHistory => Provider::Codex,
+            Self::CodexHistory | Self::CodexQuota => Provider::Codex,
             // The schema files local sensors under a local runtime scope.
             Self::Ollama | Self::Telemetry => Provider::Ollama,
             Self::LmStudio => Provider::LmStudio,
@@ -208,10 +210,10 @@ impl Profile {
                 SourceName::ClaudeHistory | SourceName::CodexHistory => SourceKind::Log,
                 SourceName::ClaudeQuota => SourceKind::Statusline,
                 SourceName::Ollama | SourceName::LmStudio => SourceKind::Gateway,
-                SourceName::Telemetry => SourceKind::SupportedApi,
+                SourceName::Telemetry | SourceName::CodexQuota => SourceKind::SupportedApi,
             },
             coverage: match name {
-                SourceName::ClaudeQuota => Coverage::Quota,
+                SourceName::ClaudeQuota | SourceName::CodexQuota => Coverage::Quota,
                 SourceName::Telemetry => Coverage::Telemetry,
                 _ => Coverage::RequestEvents,
             },

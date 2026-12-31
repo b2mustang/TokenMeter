@@ -13,7 +13,8 @@ pub use export::ExportFormat;
 pub use profile::SourceName;
 pub use secrets::{OsSecrets, SecretStore, SecretUnavailable};
 pub use service::{Config, Service, ServiceError};
+pub use tokenmeter_codex::limits::CodexSearch;
 pub use view::{
-    CostView, EnergyView, GatewayView, Overview, QuotaSetup, RateInput, RateSeriesName, RateView,
-    SensorView, SourceState, SourceView, TaxName, TotalView, UsageRow, UsageView,
+    CostView, EnergyView, GatewayView, LimitView, Overview, QuotaSetup, RateInput, RateSeriesName,
+    RateView, SensorView, SourceState, SourceView, TaxName, TotalView, UsageRow, UsageView,
 };

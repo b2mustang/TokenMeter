@@ -69,6 +69,10 @@ impl Rig {
                 ollama_port: 1,
                 lm_studio_port: 1,
                 quota_helper: Some(root.join("tokenmeter-claude")),
+                codex: CodexSearch {
+                    folders: vec![root.join("bin")],
+                    versions: None,
+                },
                 export_dir: Some(root.join("exports")),
             },
             root,
@@ -166,7 +170,7 @@ fn nothing_is_written_before_the_first_opt_in() {
     service.refresh();
     let overview = service.overview();
     assert_eq!(overview.problem, None);
-    assert_eq!(overview.sources.len(), 6);
+    assert_eq!(overview.sources.len(), 7);
     assert!(overview.sources.iter().all(|s| s.state == SourceState::Off));
     assert!(service.usage(&ALL_TIME).unwrap().rows.is_empty());
     assert!(service.energy(&ALL_TIME).unwrap().is_empty());
@@ -380,12 +384,13 @@ fn ask(address: &str, token: &str) -> String {
     };
     let body = json!({"model":"synthetic-local","stream":false,"prompt":CANARY,"z":"end-of-body"})
         .to_string();
-    write!(
-        stream,
+    let request = format!(
         "POST /api/generate HTTP/1.1\r\nhost: {host}\r\nauthorization: Bearer {token}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
         body.len()
-    )
-    .unwrap();
+    );
+    // A gateway that is just stopping can cut the connection. The empty answer
+    // then fails every check that expects a reply.
+    let _ = stream.write_all(request.as_bytes());
     let mut response = String::new();
     let _ = stream.read_to_string(&mut response);
     response
@@ -470,6 +475,108 @@ fn claude_quota_shows_its_command_and_then_the_reported_windows() {
     assert_ne!(renewed, command);
     drop(service);
     assert!(!rig.written().contains(CANARY));
+}
+
+const CODEX_REPLY: &str = "TM_SYNTHETIC_CODEX_REPLY";
+
+/// Not a test. `install_codex` starts this program again to play Codex.
+#[test]
+#[ignore = "plays Codex for another test"]
+fn synthetic_codex() {
+    let Ok(reply) = std::env::var(CODEX_REPLY) else {
+        return;
+    };
+    let reply = fs::read_to_string(reply).unwrap();
+    println!();
+    for line in std::io::stdin().lines() {
+        let request: Value = serde_json::from_str(&line.unwrap()).unwrap();
+        match request["method"].as_str().unwrap() {
+            "initialize" => println!("{}", json!({"id": 0, "result": {}})),
+            "initialized" => {}
+            "account/rateLimits/read" => println!("{reply}"),
+            other => panic!("unexpected request {other}"),
+        }
+    }
+}
+
+/// A script around the program, as a package manager installs Codex.
+fn install_codex(rig: &Rig, reply: &Value) {
+    let folder = rig.root.join("bin");
+    fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("reply.json");
+    fs::write(&file, reply.to_string()).unwrap();
+    let (file, program) = (file.display(), std::env::current_exe().unwrap());
+    let run = format!(
+        "\"{}\" synthetic_codex --exact --ignored --nocapture",
+        program.display()
+    );
+    if cfg!(windows) {
+        let script = format!("@set {CODEX_REPLY}={file}\r\n@{run}\r\n");
+        fs::write(folder.join("codex.cmd"), script).unwrap();
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let script = format!("#!/bin/sh\n{CODEX_REPLY}='{file}' exec {run}\n");
+        fs::write(folder.join("codex"), script).unwrap();
+        fs::set_permissions(folder.join("codex"), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+#[test]
+fn codex_limits_are_asked_only_after_opt_in_and_failures_are_explained() {
+    let name = SourceName::CodexQuota;
+    let rig = Rig::new();
+    install_codex(
+        &rig,
+        &json!({"id": 1, "result": {"accountId": CANARY, "rateLimits": {"planType": CANARY,
+            "primary": {"usedPercent": 25, "windowDurationMins": 300, "resetsAt": 4_000_000_000_i64},
+            "secondary": {"usedPercent": 60, "windowDurationMins": 10080, "resetsAt": 1000}}}}),
+    );
+    let service = rig.start();
+    assert_eq!(source(&service, name).state, SourceState::Off);
+    assert!(!rig.config.data_dir.exists());
+    service.set_enabled(name, true).unwrap();
+    wait_for("limits", || !source(&service, name).limits.is_empty());
+    let view = source(&service, name);
+    assert_eq!(view.state, SourceState::Active);
+    assert!(view.last_success_ms.is_some());
+    let limits: Vec<_> = view
+        .limits
+        .iter()
+        .map(|l| (l.used_scale4, l.window_minutes, l.stale))
+        .collect();
+    // The second window has already been reset, so its percentage is history.
+    assert_eq!(
+        limits,
+        [(250_000, Some(300), false), (600_000, Some(10080), true)]
+    );
+    // A percentage is never token usage, and there is no history to delete.
+    assert!(service.usage(&ALL_TIME).unwrap().rows.is_empty());
+    assert_eq!(
+        service.delete_history(name),
+        Err(ServiceError::InvalidInput)
+    );
+    service.set_enabled(name, false).unwrap();
+    assert!(source(&service, name).limits.is_empty());
+    drop(service);
+    assert!(!rig.written().contains(CANARY));
+
+    let signed_out = Rig::new();
+    install_codex(
+        &signed_out,
+        &json!({"id": 1, "error": {"code": -32600, "message": CANARY}}),
+    );
+    let missing = Rig::new();
+    for (rig, expected) in [
+        (&signed_out, SourceState::Unsupported),
+        (&missing, SourceState::ToolMissing),
+    ] {
+        let service = rig.start();
+        service.set_enabled(name, true).unwrap();
+        wait_for("explanation", || source(&service, name).state == expected);
+        assert_eq!(source(&service, name).last_success_ms, None);
+    }
 }
 
 #[test]

@@ -1,6 +1,6 @@
 # Codex collection and validation
 
-`tokenmeter-codex` maps an explicitly selected Codex session file onto the TM-005 usage store. It reads numeric usage, the provider's response ID, a plain model code and the record time. Response IDs are stored only as keyed digests. Account limits are a separate capability.
+`tokenmeter-codex` maps an explicitly selected Codex session file onto the TM-005 usage store. It reads numeric usage, the provider's response ID, a plain model code and the record time. Response IDs are stored only as keyed digests. Account limits are a separate capability, described below.
 
 ## Record types
 
@@ -23,6 +23,21 @@ The meanings come from the field and type descriptions in [openai/codex `protoco
 - Every observed cache-write count was zero. The mapping of nonzero cache writes rests on the documentation alone.
 - `last_usage_includes_reasoning` describes the context estimate in `token_count`. It says nothing about per-response output and is not used.
 
+## Account limits
+
+The user can let TokenMeter ask the installed Codex for its current limits. This is a separate opt-in. The interface is the documented [Codex App Server](https://learn.chatgpt.com/docs/app-server) over standard input and output.
+
+- For each reading TokenMeter starts `codex app-server`, introduces itself as `tokenmeter`, sends `account/rateLimits/read` once and closes the input, which ends the server. It sends no other account request. In particular it never signs in or out, asks for a token refresh or uses a reset credit.
+- Codex uses its own sign-in. TokenMeter does not read it. The reply also names the account, plan and credits; these fields are not parsed. Error texts and the server's error output are not read.
+- Each window keeps its limit name, percentage, length and reset time. Codex reports the reset in Unix seconds. A reply with a value outside the documented form is rejected as a whole.
+- Readings stay in memory. They are out of date after 15 minutes or once the window has been reset. If Codex refuses the request, which it does when it is signed out, the earlier reading is dropped, because another account may be active.
+- A reading happens about every 5 minutes, and less often after failures, up to once an hour. These values are provisional.
+- The program is looked up in the absolute folders of `PATH`, in `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin` on macOS and Linux, and in `%LOCALAPPDATA%\OpenAI\Codex\bin` on Windows. The Windows folder was found on one computer and is not documented.
+
+Checked on 2026-12-30 with Codex 0.167.0-alpha.3.2 on Windows x64, signed out and with an empty settings folder: the generated schema has the fields used here, the server answers the request with error -32600, and it ends when its input closes. The ignored test `the_installed_codex_understands_the_request` repeats this. No real account has been read, so the numbers have not been compared with the limits that Codex shows.
+
+Credits and spending limits are not shown. An account that has only those appears without limits.
+
 ## Coverage and gaps
 
 - Some session files hold `token_count` totals and no per-response records. The importer reports them through `session_totals` and imports nothing, so their usage is missing from totals.
@@ -33,4 +48,4 @@ The meanings come from the field and type descriptions in [openai/codex `protoco
 
 ## Acceptance evidence still needed
 
-Issue #7 stays open. It needs a consented reconciliation of one real file against known usage, Linux x64 and macOS arm64 samples, and validated account limits.
+Issue #7 stays open. It needs a consented reconciliation of one real file against known usage, Linux x64 and macOS arm64 samples, and a consented comparison of the limits with those that Codex shows.

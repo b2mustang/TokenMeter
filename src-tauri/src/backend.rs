@@ -7,8 +7,8 @@ use tauri::ipc::Invoke;
 use tauri::{AppHandle, Manager, Runtime, State};
 use tokenmeter_core::{AppStatus, foundation_status};
 use tokenmeter_service::{
-    Config, EnergyView, ExportFormat, OsSecrets, Overview, RateInput, RateView, Service,
-    ServiceError, SourceName, UsageView,
+    CodexSearch, Config, EnergyView, ExportFormat, OsSecrets, Overview, RateInput, RateView,
+    Service, ServiceError, SourceName, UsageView,
 };
 
 /// Empty until the service has read the user's choices.
@@ -50,6 +50,7 @@ fn config<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Config> {
         ollama_port: 11434,
         lm_studio_port: 1234,
         quota_helper: helper.filter(|path| path.is_file()),
+        codex: CodexSearch::from_environment(home.as_deref()),
         export_dir: paths.download_dir().ok(),
     })
 }
@@ -280,6 +281,7 @@ mod tests {
             ollama_port: 1,
             lm_studio_port: 1,
             quota_helper: None,
+            codex: CodexSearch::default(),
             export_dir: Some(root.clone()),
         };
         let app = app();

@@ -4,6 +4,7 @@ export const sourceLabels: Record<SourceName, string> = {
   claudeHistory: 'Claude Code',
   claudeQuota: 'Claude Code allowance',
   codexHistory: 'Codex',
+  codexQuota: 'Codex allowance',
   ollama: 'Ollama',
   lmStudio: 'LM Studio',
   telemetry: 'Power sensors',
@@ -46,6 +47,13 @@ export function duration(seconds: number): string {
   const minutes = Math.round(seconds / 60);
   if (minutes < 60) return `${minutes} min`;
   return minutes < 1440 && minutes % 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : `${exact(Math.floor(minutes / 60))} h`;
+}
+
+/** The length of an allowance window, in the largest unit that fits exactly. */
+export function windowLabel(minutes: number | null): string {
+  if (minutes === null) return 'Current window';
+  const [size, unit] = minutes % 1440 === 0 ? [1440, 'day'] : minutes % 60 === 0 ? [60, 'hour'] : [1, 'minute'];
+  return `${exact(minutes / size)}-${unit} window`;
 }
 
 export function wattHours(microwattHours: bigint): string {

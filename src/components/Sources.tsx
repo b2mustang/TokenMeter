@@ -6,6 +6,7 @@ const about: Record<SourceName, string> = {
   claudeHistory: 'Reads token counts, model names and times from the session logs that Claude Code keeps on this computer. Prompts, replies and file paths are never stored.',
   claudeQuota: 'Shows the 5-hour and 7-day allowance that Claude Code passes to its status line. You add one command to your Claude Code settings yourself.',
   codexHistory: 'Reads token counts, model names and times from the session logs that Codex keeps on this computer. Prompts, replies and file paths are never stored.',
+  codexQuota: 'Asks the Codex program on this computer for your current limits, about every 5 minutes. This starts Codex for a moment, and Codex uses its own sign-in to ask OpenAI. TokenMeter does not see the sign-in, and no model is called.',
   ollama: 'Opens a gateway on this computer in front of Ollama. Only requests that you send through the gateway are counted. Prompts and replies pass through and are never stored.',
   lmStudio: 'Opens a gateway on this computer in front of LM Studio. Only requests that you send through the gateway are counted. Prompts and replies pass through and are never stored.',
   telemetry: 'Measures the power of this computer’s graphics card or processor, where the system allows it. The result covers all programs, not only AI work.',
@@ -17,7 +18,8 @@ const states: Record<SourceView['state'], [icon: string, label: string]> = {
   importing: ['…', 'Importing'],
   paused: ['‖', 'Paused'],
   folderMissing: ['!', 'No logs found'],
-  unsupported: ['!', 'No readable sensor'],
+  toolMissing: ['!', 'Codex not found'],
+  unsupported: ['!', 'Not available'],
   error: ['!', 'Not working'],
 };
 
@@ -79,6 +81,13 @@ function Source({ source, act }: { source: SourceView; act: (work: () => Promise
       </> : <p>The Claude Code helper is missing from this installation. Install TokenMeter again to use this source.</p>}
       {!source.quota.reading?.five_hour && !source.quota.reading?.seven_day && <p className="note">Waiting for the first report from Claude Code.</p>}
     </div>}
+    {source.name === 'codexQuota' && <>
+      {source.state === 'toolMissing' && <p>TokenMeter did not find Codex. Install it, or add its folder to your PATH and start TokenMeter again.</p>}
+      {source.state === 'unsupported' && <p>Codex cannot report limits. Sign in to Codex with a ChatGPT account, or update it, then choose Refresh.</p>}
+      {source.state === 'active' && source.lastSuccessMs === null && <p className="note">Waiting for the first answer from Codex.</p>}
+      {source.state === 'active' && source.lastSuccessMs !== null && !source.limits.length && <p>Codex reported no limits for this account.</p>}
+    </>}
+    {source.name === 'telemetry' && source.state === 'unsupported' && <p>This computer has no power sensor that TokenMeter can read without special permission.</p>}
     {source.sensors.length > 0 && <ul className="plain">{source.sensors.map((sensor, index) => <li key={index}>
       {sensorLabels[sensor.component] ?? 'Sensor'}: {!sensor.readable ? 'not readable' : sensor.powerMilliwatts === null ? 'measuring' : `${(sensor.powerMilliwatts / 1000).toLocaleString(undefined, { maximumFractionDigits: 1 })} W`}
     </li>)}</ul>}
@@ -88,7 +97,7 @@ function Source({ source, act }: { source: SourceView; act: (work: () => Promise
         setToken(null);
         void act(() => setSourceEnabled(source.name, !on));
       }}>{on ? 'Turn off' : 'Turn on'}</button>
-      {source.name !== 'claudeQuota' && (confirming ? <span className="confirm" role="group" aria-label={`Delete ${name} history`}>
+      {!source.name.endsWith('Quota') && (confirming ? <span className="confirm" role="group" aria-label={`Delete ${name} history`}>
         <span>Delete everything recorded from this source? This cannot be undone. {source.name.endsWith('History') && 'The tool’s own logs stay, and TokenMeter does not read the same entries again.'}</span>
         <button type="button" className="danger" onClick={() => {
           setConfirming(false);

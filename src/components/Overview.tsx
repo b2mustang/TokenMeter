@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
-import type { Energy, Overview as OverviewData, QuotaWindow, SourceName, Total, Usage, UsageRow } from '../lib/desktop';
-import { addTotals, ago, compact, day, duration, exact, groupBy, moment, money, plural, sourceLabels, wattHours } from '../lib/format';
+import type { Energy, Overview as OverviewData, SourceName, Total, Usage, UsageRow } from '../lib/desktop';
+import { addTotals, ago, compact, day, duration, exact, groupBy, moment, money, plural, sourceLabels, wattHours, windowLabel } from '../lib/format';
 import { ColumnChart, type Series } from './ColumnChart';
 
 /** Fixed order and colors. A tool keeps its color whatever else is shown. */
@@ -19,18 +19,25 @@ function Count({ total }: { total: Total }) {
   </td>;
 }
 
-function Allowance({ label, window }: { label: string; window: QuotaWindow | null }) {
-  const used = window?.availability === 'unavailable' ? null : window?.used_scale4 ?? null;
-  const percent = used === null ? null : used / 10_000;
+interface Reading {
+  /** Percentage points times 10,000, or null when not reported. */
+  used: number | null;
+  resetAt: number | null;
+  receivedAt: number;
+  stale: boolean;
+}
+
+function Allowance({ label, reading }: { label: string; reading: Reading | null }) {
+  const percent = reading?.used == null ? null : reading.used / 10_000;
   return <div className="allowance">
     <dt>{label}</dt>
     <dd>
       <strong>{percent === null ? 'Not reported' : `${percent.toLocaleString(undefined, { maximumFractionDigits: 1 })}% used`}</strong>
       {percent !== null && <meter min={0} max={100} value={Math.min(100, percent)} aria-label={`${label} used`} />}
-      {window && <small>
-        {window.reset_at_ms !== null && `Resets ${moment(window.reset_at_ms)}. `}
-        {`Reported ${ago(window.received_at_ms)}.`}
-        {window.stale && ' This reading is out of date.'}
+      {reading && <small>
+        {reading.resetAt !== null && `Resets ${moment(reading.resetAt)}. `}
+        {`Reported ${ago(reading.receivedAt)}.`}
+        {reading.stale && ' This reading is out of date.'}
       </small>}
     </dd>
   </div>;
@@ -44,13 +51,18 @@ export function Overview({ overview, usage, energy, onSources }: {
   const all = addTotals(dated.map(row => row.total));
   const sum = (pick: (row: UsageRow) => number) => dated.reduce((n, row) => n + pick(row), 0);
   const quota = overview.sources.find(s => s.name === 'claudeQuota')?.quota?.reading;
+  const claudeWindow = (window: NonNullable<typeof quota>['five_hour']): Reading | null => window && {
+    used: window.availability === 'unavailable' ? null : window.used_scale4,
+    resetAt: window.reset_at_ms, receivedAt: window.received_at_ms, stale: window.stale,
+  };
+  const limits = overview.sources.find(s => s.name === 'codexQuota')?.limits ?? [];
   const sensors = [...new Set(energy.map(e => e.sensor))];
   const period = usage.boundaries[usage.boundaries.length - 1] - usage.boundaries[0];
 
   if (!overview.sources.some(s => s.state !== 'off') && !usage.rows.length && !energy.length) {
     return <section className="card empty">
       <h2>Choose what TokenMeter may read</h2>
-      <p>Every source is off until you turn it on. TokenMeter keeps token counts, model names and times on this computer. It never stores prompts or replies, and it sends nothing over the internet.</p>
+      <p>Every source is off until you turn it on. TokenMeter keeps token counts, model names and times on this computer. It never stores prompts or replies, and TokenMeter itself sends nothing over the internet.</p>
       <button type="button" onClick={onSources}>Choose sources</button>
     </section>;
   }
@@ -91,10 +103,18 @@ export function Overview({ overview, usage, energy, onSources }: {
     {quota && <section className="card" aria-labelledby="allowance-heading">
       <h2 id="allowance-heading">Claude Code allowance</h2>
       <dl className="allowances">
-        <Allowance label="5-hour window" window={quota.five_hour} />
-        <Allowance label="7-day window" window={quota.seven_day} />
+        <Allowance label="5-hour window" reading={claudeWindow(quota.five_hour)} />
+        <Allowance label="7-day window" reading={claudeWindow(quota.seven_day)} />
       </dl>
       <p className="note">Claude Code reports these numbers. They do not say which account they belong to.</p>
+    </section>}
+    {limits.length > 0 && <section className="card" aria-labelledby="limits-heading">
+      <h2 id="limits-heading">Codex allowance</h2>
+      <dl className="allowances">{limits.map((l, index) => <Allowance
+        key={index} label={l.limit === 'codex' ? windowLabel(l.windowMinutes) : `${l.name ?? l.limit}, ${windowLabel(l.windowMinutes)}`}
+        reading={{ used: l.usedScale4, resetAt: l.resetAtMs, receivedAt: l.receivedAtMs, stale: l.stale }}
+      />)}</dl>
+      <p className="note">Codex reports these numbers for the account that is signed in to it.</p>
     </section>}
     {series.length > 0 ? <ColumnChart
       title="Tokens by day" boundaries={usage.boundaries} series={series}
