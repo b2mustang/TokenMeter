@@ -12,9 +12,9 @@ Status on 2026-12-30 for the current state of `main`. This is a working review b
 
 | Function | Windows x64 | Linux x64 | macOS arm64 | Still open |
 | --- | --- | --- | --- | --- |
-| Claude Code tokens | Tests | Tests | Tests | Comparison of a real log with known usage |
+| Claude Code tokens | Live, equal to a [second count](TM006_VALIDATION.md#comparison-with-real-logs) of real logs | Tests | Tests | Comparison with usage that Anthropic reports; real logs on Linux and macOS |
 | Claude Code allowance | Live once, [with one unexplained difference](https://github.com/b2mustang/TokenMeter/issues/6#issuecomment-8242075409) | Tests | Tests | All other cases in [TM-006](TM006_VALIDATION.md#acceptance-evidence); mandatory for a release |
-| Codex tokens | Tests, and field names and types of real logs | Tests | Tests | Comparison of a real log with known usage |
+| Codex tokens | Live, [explained against the running totals of Codex](TM007_VALIDATION.md#comparison-with-real-sessions) | Tests | Tests | Real logs on Linux and macOS |
 | Codex limits | Tests, and the real Codex while signed out | Tests | Tests | Comparison with a signed-in account |
 | Ollama and LM Studio | Tests | Tests | Tests | A real runtime on each platform |
 | NVIDIA graphics card power | Live, idle only | Tests | No | Under load, and against a wall meter |

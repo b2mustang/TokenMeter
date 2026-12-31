@@ -94,7 +94,7 @@ The price calculation has its own tests, including Anthropic's published example
 
 A first import runs in batches in the background, and a call from the window goes before the next batch. Measured on one Windows computer on 2026-12-30 with synthetic logs, 800 files with 40,000 requests took 19 to 20 seconds, and no call waited longer than 0.2 seconds. Before this was corrected, the same import took 46 seconds and one call waited for 44 of them. Grouping 200,000 requests over 90 days for the overview took about 0.4 seconds.
 
-CI also writes, replaces and deletes one synthetic entry in the real credential store on Windows and macOS. The Linux Secret Service has not been tested, because the runner has none. No real log folder has been read by this service.
+CI also writes, replaces and deletes one synthetic entry in the real credential store on Windows and macOS, and in a GNOME keyring on Linux. On 2026-12-31, with the owner's consent, this service read the real log folders of one Windows computer. The totals matched a second count for [Claude Code](TM006_VALIDATION.md#comparison-with-real-logs) and [Codex](TM007_VALIDATION.md#comparison-with-real-sessions).
 
 Two tests drive the commands through the real permission system. They show that each command is refused for another window and for a remote page, and that unknown sources and values are rejected. Thirty-five tests cover the window with synthetic replies. On Windows, a development build was started with every source off: the first screen appeared, an unknown source was refused, no database was created and the window closed normally. That run used no real source.
 

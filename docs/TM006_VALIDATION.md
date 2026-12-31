@@ -55,4 +55,14 @@ Use consented ordinary activity. Record the installed version, OS and architectu
 | F10 | With the user's selected real file and exact version, compare the sanitized input, cache and output totals to a known ordinary session. Record discrepancies and coverage. |
 | F11 | Have the owner review measured refresh and account coverage against RG-01 and resolve any provider permission question. |
 
-The PR records the native CI and package results. Live Windows x64, Linux x64 and macOS ARM64 account comparisons, real log reconciliation and the RG-01 release decision require separate evidence. [TM-006 feasibility and acceptance plan](TM006_CLAUDE_QUOTA_FEASIBILITY.md) · [Issue #6](https://github.com/b2mustang/TokenMeter/issues/6)
+## Comparison with real logs
+
+On 2026-12-31, with the owner's consent, TokenMeter read all Claude Code logs of one Windows x64 computer into a temporary database, which was then deleted. Only counts and totals were printed, and the owner's numbers are not recorded here.
+
+A second count, written separately in Python, gave the same number of requests and the same input, cache read, cache write, output and total tokens. Claude Code writes several lines for one request. Counting every line would have given about three times the tokens. Every request had a final line, and no two final lines of a request disagreed.
+
+Both counts use the message ID to recognize a request. Claude Code logs hold no running total that could confirm this independently, so a comparison with usage that Anthropic reports is still missing.
+
+## Remaining evidence
+
+The PR records the native CI and package results. Live Windows x64, Linux x64 and macOS ARM64 account comparisons and the RG-01 release decision require separate evidence. [TM-006 feasibility and acceptance plan](TM006_CLAUDE_QUOTA_FEASIBILITY.md) · [Issue #6](https://github.com/b2mustang/TokenMeter/issues/6)

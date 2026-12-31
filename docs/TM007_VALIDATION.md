@@ -23,7 +23,7 @@ Codex compresses a session about a week after its last use, from `.jsonl` to `.j
 - TokenMeter remembers the size of an archive that it has read to the end, and does not open it again while the size stays the same.
 - A damaged archive is shown as an unreadable file. The complete batches of up to 1,024 lines before the damage stay counted.
 
-The behavior was read on 2026-12-30 in the public source of Codex (`codex-rs/rollout`). No source was copied. Tests use a file made with the original zstd library 1.5.7 that has several frames, and synthetic sessions that are compressed, continued and damaged. Nine deliberate breakages of this code were all noticed. Five million randomly damaged archives were read without a crash, in up to 4 milliseconds each. That test is not in the repository. No archive written by Codex itself has been read, and the optional checksum in an archive is not compared.
+The behavior was read on 2026-12-30 in the public source of Codex (`codex-rs/rollout`). No source was copied. Tests use a file made with the original zstd library 1.5.7 that has several frames, and synthetic sessions that are compressed, continued and damaged. Nine deliberate breakages of this code were all noticed. Five million randomly damaged archives were read without a crash, in up to 4 milliseconds each. That test is not in the repository. Archives written by Codex itself were read in the [comparison with real sessions](#comparison-with-real-sessions). The optional checksum in an archive is not compared.
 
 The decoder is `ruzstd` 0.9.1 (MIT, written in Rust, without further dependencies). The OSV database listed no advisory for this version on 2026-12-30.
 
@@ -35,6 +35,19 @@ The decoder is `ruzstd` 0.9.1 (MIT, written in Rust, without further dependencie
 - On 2026-12-30, with the owner's consent, a structure-only check read local session files written by 0.171.0-alpha, 0.179.0-alpha, 0.179.0 and 0.180.0-alpha on Windows x64. It printed field names, types and match counts. In every per-response record, the reported total equaled input plus output, cached input did not exceed input, and reasoning did not exceed output. Every response found under both record types had identical usage.
 - Every observed cache-write count was zero. The mapping of nonzero cache writes rests on the documentation alone.
 - `last_usage_includes_reasoning` describes the context estimate in `token_count`. It says nothing about per-response output and is not used.
+
+## Comparison with real sessions
+
+On 2026-12-31, with the owner's consent, TokenMeter read all Codex sessions of one Windows x64 computer into a temporary database, which was then deleted. Only counts and totals were printed. The owner's numbers are not recorded here.
+
+- A second count, written separately in Python, gave the same number of requests and the same input, cached input, output, reasoning and total tokens. More than half of the files were archives written by Codex. The second count also read the lines over 1 MiB, so none of them held usage.
+- Codex's own running totals are an independent reference. In most sessions the running total equaled the sum of the requests exactly. The other sessions differ for these reasons:
+  - The running total leaves out the requests of the automatic reviewer. TokenMeter counts each of them once, also when two files hold it.
+  - It is lower in some sessions in which Codex compacted the conversation. The size and number of the differences suggest that it leaves out compaction requests. This was not confirmed in the source of Codex.
+  - A session that continues another one starts with the running total of the earlier one. Each total carried over this way was found in another file, together with the requests behind it.
+- The sessions without per-response records held about 0.1% of the tokens. TokenMeter lists these files as a gap. One of them belonged to a session whose usage was counted from another file, so the number of listed files can be slightly too high.
+
+No cache write other than zero occurred, and no other computer or operating system was checked.
 
 ## Account limits
 
@@ -60,4 +73,4 @@ Credits and spending limits are not shown. An account that has only those appear
 
 ## Acceptance evidence still needed
 
-Issue #7 stays open. It needs a consented reconciliation of one real file against known usage, Linux x64 and macOS arm64 samples, and a consented comparison of the limits with those that Codex shows.
+Issue #7 stays open. The reconciliation of real sessions is done on Windows x64. It still needs Linux x64 and macOS arm64 samples and a consented comparison of the limits with those that Codex shows.
