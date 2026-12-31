@@ -78,4 +78,6 @@ After the certificate is renewed, start the program again.
 
 Automated tests run the program with a made-up model server on one computer: two people, a test certificate authority, wrong, replaced and removed keys, refused commands, a restart, a damaged file and a stop of the program.
 
-Not checked yet: a real Ollama or LM Studio behind it, real tools, use between several computers, and many people at once.
+On 2026-12-31, with the owner's consent, one made-up prompt went through the built program to a real Ollama on Windows x64, over TLS and without streaming. The report had the same input and output counts as Ollama's answer. A wrong key and a delete command were refused, and the server's files had no prompt, reply or key.
+
+Not checked yet: LM Studio, real tools, use between several computers, and many people at once.

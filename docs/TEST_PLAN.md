@@ -46,5 +46,5 @@ As of 2026-12-31. "Synthetic" means automated tests with made-up data, which CI 
 | T14 | Not needed so far, because no component was reused. Licenses and advisories of all dependencies were checked | Repeat before any reuse |
 | FR-13 | Synthetic: start, stop, continue, restart, deletion, exports, a clock that is set back. No test ID yet, because it is not a release gate | A person who uses a task with real work |
 | FR-14 | Synthetic: shared folder with two installations, damaged and forged files, a lost folder, time limits, privacy; report server over TLS with other certificates, keys, names and rights | A real network share or server with several people |
-| FR-15 | Synthetic: gateway over TLS in front of a made-up model server, keys, refused commands, restart, stop, a damaged file | A real Ollama and LM Studio with several people and their tools |
+| FR-15 | Synthetic: gateway over TLS in front of a made-up model server, keys, refused commands, restart, stop, a damaged file. One request to a real Ollama on Windows | LM Studio, and several people with their tools |
 | T15 | Not started | Everything above, signing, and the owner's approval |
