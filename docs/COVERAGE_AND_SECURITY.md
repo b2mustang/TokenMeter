@@ -1,0 +1,75 @@
+# Coverage, security and license review
+
+Status on 2026-12-30 for the current state of `main`. This is a working review by the developer of the code, not an independent audit and not a release approval. [Test plan](TEST_PLAN.md) · [Requirements](PRD.md)
+
+## What works where
+
+- **Live**: used with the real tool, account or hardware on this platform.
+- **Tests**: automated tests with synthetic data pass on this platform in CI. No real tool was involved.
+- **Build only**: it compiles there and nobody has used it.
+- **No**: not available.
+
+| Function | Windows x64 | Linux x64 | macOS arm64 | Still open |
+| --- | --- | --- | --- | --- |
+| Claude Code tokens | Tests | Tests | Tests | Comparison of a real log with known usage |
+| Claude Code allowance | Live once, [with one unexplained difference](https://github.com/b2mustang/TokenMeter/issues/6#issuecomment-8242075409) | Tests | Tests | All other cases in [TM-006](TM006_VALIDATION.md#acceptance-evidence); mandatory for a release |
+| Codex tokens | Tests, and field names and types of real logs | Tests | Tests | Comparison of a real log with known usage |
+| Codex limits | Tests, and the real Codex while signed out | Tests | Tests | Comparison with a signed-in account |
+| Ollama and LM Studio | Tests | Tests | Tests | A real runtime on each platform |
+| NVIDIA graphics card power | Live, idle only | Tests | No | Under load, and against a wall meter |
+| AMD graphics power | No | Tests | No | Real hardware |
+| Processor power | No | Tests | No | Real hardware; many systems let only root read it |
+| Rates, costs, exports, deletion | Tests | Tests | Tests | A comparison with a real API invoice |
+| Credential store | Live, one synthetic entry | Not tested | Live, one synthetic entry | Linux Secret Service, locked and unlocked |
+| Tray menu | Created; look not checked | No, [by design](SERVICE_VALIDATION.md#background-tray-and-alerts) | Build only | A person has to look at it |
+| Notifications | Accepted by Windows; not seen | Build only | Build only | A person has to look at them |
+| Window | Live, with every source off and with synthetic sources | Build only | Build only | Use by a person, also with a keyboard and a screen reader |
+| Installer | Built and inspected in CI | Built and inspected in CI | Built and inspected in CI | Installing, updating and removing the current version |
+
+CI uses Windows Server 2025, Ubuntu 22.04 and macOS 15. Other versions have not been tried. The macOS package asks for macOS 11 or newer. The Windows installer does not install the WebView2 runtime. Windows 11 includes it, and on an older Windows it may be missing.
+
+What the sources cannot see is listed with each of them: [Claude Code](TM006_VALIDATION.md), [Codex](TM007_VALIDATION.md#coverage-and-gaps), [Ollama and LM Studio](TM008_TM009_VALIDATION.md#coverage-and-gaps), [power](TM010_VALIDATION.md#sensors).
+
+## Security
+
+| Boundary | How it is kept | Evidence |
+| --- | --- | --- |
+| Consent | Every source is off at first. Nothing is read or written before the first choice. | Service tests |
+| Stored content | Readers take only named numeric fields, model names, times and identifiers. Identifiers are stored as keyed digests. | Tests search every written file for prompt, reply, path, key and token markers |
+| Internet | TokenMeter itself opens no connection to the internet and has no updater or telemetry. If Codex limits are on, the user's own Codex contacts OpenAI. | Review of every connection and started program in the source |
+| Local network | Gateways listen on 127.0.0.1 only, need a random token and reach one loopback runtime. | Gateway tests, including foreign hosts, absolute addresses and `CONNECT` |
+| Other programs | Only `codex`, `nvidia-smi` and the system's own command to stop a process that TokenMeter started. All are started by absolute path without a shell. | Source review, tests with a synthetic Codex |
+| Provider accounts | No password, token or browser session of a provider is read. Codex is asked for limits and nothing else. | Tests check the exact requests |
+| Own secret | One key in the credential store of the system. Without it nothing is collected. | Service tests; the real store on Windows and macOS in CI |
+| Window | Fifteen commands for one local window, without file paths or network addresses. Only bundled scripts run. | Permission tests with another window and a remote page |
+| Files of other users | On Linux and macOS the data folder has mode 0700. On Windows it has the permissions of the user's own application data. The folder for quota callbacks is checked for owner and access rights on every platform. | Mailbox tests; the data folder by source review |
+| Hostile input | Lines, messages, replies and counts of files are limited in size. A malformed line is skipped and counted. | Tests of limits and malformed input |
+| Memory safety | `unsafe` code exists only in the two files that ask the system for the owner and access rights of a folder. | Source review |
+
+Known limits: another program that runs as the same user can read the database and the gateway token. The database is not encrypted.
+
+### Dependencies
+
+`python .github/scripts/check_advisories.py` compares `Cargo.lock` with the public [OSV](https://osv.dev) database. On 2026-12-30:
+
+- `serde_json` 1.0.154 had three advisories. The desktop now uses 1.0.157, which corrects them. The published stack overflow (RUSTSEC-2026-0650) was tried with Claude Code and Codex log lines on the old version. It had no effect, because these readers never build the general structure in which it happens.
+- `chrono` is listed as unmaintained. It is in the lockfile for a platform or feature that the desktop does not use.
+- No advisory was found for the other 450 crates.
+
+`npm audit` found nothing in the four packages of the window. It lists two moderate findings in `minimatch` and one of its parts, which only the style checker uses during development. Every corrected release was less than a week old, so the update waits.
+
+## Licenses
+
+- The desktop links 332 other crates on at least one platform. Nearly all offer MIT or Apache-2.0. The exceptions are Unicode-3.0 (18 crates of ICU data and code), BSD-3-Clause (`alloc-no-stdlib`, `alloc-stdlib`, `subtle`, and parts of `brotli`), Zlib (`foldhash`) and MPL-2.0 (`cssparser`, `cssparser-macros`, `dtoa-short`, `option-ext`, `selectors`). They are used unchanged.
+- React, React DOM, Scheduler and the Tauri API for the window are MIT, or MIT or Apache-2.0.
+- All notices are in `THIRD-PARTY-NOTICES.txt`, which every package contains. CI fails if a linked crate has none.
+- No source of another application was copied, so the reuse gate ([TM-011](https://github.com/b2mustang/TokenMeter/issues/11)) has not been used.
+- TokenMeter itself has no license yet. Until the owner decides, nobody else has permission to use or change it, although the repository is visible.
+
+## Waiting for the owner
+
+- The mandatory check of the Claude Code allowance on all three platforms (RG-01)
+- Signing for Windows, and signing and notarization for macOS
+- License of TokenMeter, and whether the repository stays public
+- Defaults for retention, polling and repeated alerts
+- An independent review, if wanted, and the release itself
